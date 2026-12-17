@@ -53,6 +53,8 @@ NODE_TABLES: tuple[str, ...] = (
     "capacity.power",
     "capacity.storage",
     "capacity.ccs",
+    "capacity.electricity",
+    "capacity.heat",
     "cost.total",
     "cost.capital",
     "cost.marginal",
@@ -146,6 +148,18 @@ def settings_from_config(config) -> dict:
     model = config.model
     features = config.features
     nodes = config.nodes
+    extra = {}
+    # Recorded only when set: a summary written before the option existed has
+    # no such key, and must not read as "built with other settings".
+    from .config import CapacitiesConfig
+
+    capacities = getattr(config, "capacities", None)
+    if capacities is not None:
+        default = CapacitiesConfig()
+        for name in ("electricity_bus_carriers", "heat_bus_carriers", "exclude"):
+            value = getattr(capacities, name, None)
+            if value != getattr(default, name):
+                extra[f"capacities.{name}"] = value
     return _plain({
         "model.clusters": model.clusters,
         "model.opts": model.opts,
@@ -160,6 +174,7 @@ def settings_from_config(config) -> dict:
         "features.capacity_filter": features.capacity_filter,
         "features.price_abs_cap": features.price_abs_cap,
         "features.capped_emissions": features.capped_emissions,
+        **extra,
     })
 
 

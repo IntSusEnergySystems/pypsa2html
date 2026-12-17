@@ -325,3 +325,18 @@ def test_shared_output_dir_keeps_summaries_apart(tmp_path):
     config = make_config(tmp_path, output={"dir": "html"})
     assert config.summary_dir("a") != config.summary_dir("b")
     assert config.summary_dir("a").parent == config.output_dir() / "summaries"
+
+
+def test_capacity_settings_recorded_only_when_set(tmp_path):
+    # A summary written before the capacities options existed has no such key:
+    # with the defaults the record must not change, or every old summary would
+    # read as "built with other settings".
+    config = make_config(tmp_path)
+    assert not any(k.startswith("capacities.") for k in settings_from_config(config))
+    (tmp_path / "x").mkdir()
+    other = make_config(tmp_path / "x", capacities={"exclude": ["zone hub"]})
+    assert settings_from_config(other)["capacities.exclude"] == ["zone hub"]
+    path, results = write(tmp_path, config)
+    status = check_summary(read_meta(path), results, other)
+    assert status.status == SETTINGS_DIFFER
+    assert "capacities.exclude" in status.reasons[0]

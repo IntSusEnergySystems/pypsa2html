@@ -3,8 +3,11 @@
 Each builder has the ``(ctx, node, section) -> Figure | None`` signature from
 ``docs/INTERNALS.md`` §4.  Data comes from :mod:`pypsa2html.extract.tables`.
 
-Capacity pages expose both a full stacked bar (all technologies) and the
-legacy faceted panels (curated technology groups).
+Capacity pages expose the electricity capacities (signed, MW_e at the
+electricity buses: producers above zero, consumers below) as a full stacked
+bar and as panels of curated technology groups, the heat generation
+capacities (MW_th), and the storage and CCS capacities -- see D27 and
+:mod:`pypsa2html.extract.capacities`.
 """
 
 from __future__ import annotations
@@ -99,6 +102,24 @@ _POWER_GROUPS_AGGREGATE: list[list[str]] = [
     ["nuclear"],
 ]
 
+#: Panels of the *electricity* capacity chart (D27): every bar is MW_e at the
+#: electricity bus, producers above zero and consumers below, so power plants,
+#: batteries and the electric demand of power-to-heat and electrolysis share
+#: one axis.  Methanation and Fischer-Tropsch draw no electricity and the grid
+#: moves it, so neither has a panel here (they keep theirs in the capacity
+#: factor chart, which reads the older table).
+_BATTERY: list[str] = ["battery discharger", "battery charger"]
+_ELECTRICITY_GROUPS: list[list[str]] = [
+    _SOLAR_PV,
+    ["onshore wind", "offshore wind"],
+    ["nuclear"],
+    ["CCGT", "OCGT"],
+    ["CHP"],
+    _BATTERY,
+    _POWER_TO_HEAT,
+    ["electrolysis"],
+]
+
 _STORAGE_GROUPS: list[list[str]] = [
     ["Grid-scale battery"],
     ["Thermal Energy Storage"],
@@ -173,16 +194,19 @@ _PANEL_TITLES: dict[tuple[str, ...], str] = {
     tuple(_POWER_TO_FUEL): "Power-to-fuel",
     tuple(_POWER_TO_HEAT): "Power-to-heat",
     tuple(_SOLAR_PV): "Solar PV",
+    tuple(_BATTERY): "Battery",
     ("onshore wind", "offshore wind"): "Wind",
 }
 
-def _panel_title(techs: list[str]) -> str:
+def _panel_title(techs: list[str], notes: dict[str, str] | None = None) -> str:
+    """Panel heading; ``notes`` (default :data:`_PANEL_UNIT_NOTE`) flags units."""
+    notes_of = _PANEL_UNIT_NOTE if notes is None else notes
     title = _PANEL_TITLES.get(
         tuple(techs), ", ".join(_smart_capitalize(t) for t in techs)
     )
-    notes = sorted({_PANEL_UNIT_NOTE[t] for t in techs if t in _PANEL_UNIT_NOTE})
-    if notes:
-        title += f" ({', '.join(notes)})"
+    flagged = sorted({notes_of[t] for t in techs if t in notes_of})
+    if flagged:
+        title += f" ({', '.join(flagged)})"
     return title
 
 
@@ -202,6 +226,15 @@ def _panel_title(techs: list[str]) -> str:
 _STACKED_CAPACITY_PANELS: tuple[str, ...] = (
     _PANEL_TITLES[tuple(_SOLAR_PV)],
     _panel_title(_POWER_TO_HEAT),
+)
+
+#: Same for the electricity panels, whose headings carry no unit note (every
+#: bar is MW_e): PV, power-to-heat, and the battery, whose discharger (above
+#: zero) and charger (below) share one slot per year.
+_STACKED_ELECTRICITY_PANELS: tuple[str, ...] = (
+    _panel_title(_SOLAR_PV, {}),
+    _panel_title(_POWER_TO_HEAT, {}),
+    _panel_title(_BATTERY, {}),
 )
 
 
@@ -235,6 +268,7 @@ def _faceted_capacity_chart(
     fill_missing: bool = True,
     hover_fmt: str = "%{y:.3g}",
     stacked_groups: Collection[str] = (),
+    notes: dict[str, str] | None = None,
 ) -> go.Figure | None:
     """Legacy-style capacity panels: one subplot per technology group.
 
@@ -270,7 +304,7 @@ def _faceted_capacity_chart(
         cols = (n_groups + 1) // 2
         rows = 2
 
-    titles = [_panel_title(g) for g in groups]
+    titles = [_panel_title(g, notes) for g in groups]
     fig = make_subplots(
         rows=rows,
         cols=cols,
@@ -335,27 +369,42 @@ def _faceted_capacity_chart(
 
 
 def capacities(ctx, node: str, section) -> go.Figure | None:
-    """Stacked bar of all power capacities (full technology list)."""
+    """Electricity capacities: producers above zero, consumers below (D27).
+
+    MW_e at the electricity buses (see :mod:`pypsa2html.extract.capacities`):
+    power plants, storage and battery dischargers deliver, heat pumps,
+    electrolysers and chargers draw.  Transmission and every other link that
+    only moves electricity between electricity buses is left out.
+    """
     return _bar(
-        ctx, node, section, capacity_table(ctx, node, "power"),
-        signed=False, scale=_CAPACITY_SCALE,
+        ctx, node, section, capacity_table(ctx, node, "electricity"),
+        signed=True, scale=_CAPACITY_SCALE,
     )
 
 
 def capacities_by_tech(ctx, node: str, section) -> go.Figure | None:
-    """Faceted panels for the curated technology groups (legacy layout)."""
-    table = capacity_table(ctx, node, "power")
+    """The electricity capacities of :func:`capacities` in technology panels."""
+    table = capacity_table(ctx, node, "electricity")
     if table is None or table.empty:
         logger.warning("section %s: nothing to plot for node %s", section.id, node)
         return None
     add_chart_data(ctx, node, section.title, section.unit, table.T)
-    groups = (
-        _POWER_GROUPS_AGGREGATE
-        if _study_wide_panels(ctx, node)
-        else _POWER_GROUPS
-    )
     return _faceted_capacity_chart(
-        table, groups, unit=section.unit, stacked_groups=_STACKED_CAPACITY_PANELS
+        table, _ELECTRICITY_GROUPS, unit=section.unit,
+        stacked_groups=_STACKED_ELECTRICITY_PANELS, notes={},
+    )
+
+
+def heat_capacities(ctx, node: str, section) -> go.Figure | None:
+    """Heat generation capacities: MW_th delivered to the heat buses (D27).
+
+    A heat pump counts at its thermal rating, the electric rating times its
+    time-mean COP; a CHP at its heat output; a resistive heater or a boiler at
+    its output (input times efficiency).
+    """
+    return _bar(
+        ctx, node, section, capacity_table(ctx, node, "heat"),
+        signed=False, scale=_CAPACITY_SCALE,
     )
 
 

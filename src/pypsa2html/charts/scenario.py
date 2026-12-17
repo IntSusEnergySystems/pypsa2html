@@ -153,6 +153,7 @@ def _table_comparison(
     key: str,
     signed: bool = True,
     scale: float = 1.0,
+    positive_total: bool = False,
 ) -> go.Figure | None:
     """Totals side by side, each scenario's composition, and its difference.
 
@@ -161,6 +162,9 @@ def _table_comparison(
     (the technology-by-technology difference, signed) and *Difference to
     reference* (the totals' difference, grouped).  The difference is what the
     batch logs read: "nuc4gw − central isolates Tihange 1".
+
+    ``positive_total`` sums the positive rows only (the producers of a signed
+    capacity table), under a *Total (producers)* view.
     """
     scenarios = compared(ctx)
     if not scenarios:
@@ -180,7 +184,7 @@ def _table_comparison(
         if not years:
             continue
         sub = table.reindex(columns=years, fill_value=0.0).fillna(0.0)
-        totals[label] = sub.sum(axis=0)
+        totals[label] = (sub.clip(lower=0.0) if positive_total else sub).sum(axis=0)
         stacks[label] = sub
 
     if not totals:
@@ -192,7 +196,8 @@ def _table_comparison(
     add_chart_data(ctx, node, section.title, section.unit, total_df.T)
 
     figures: list[tuple[str, go.Figure | None]] = [
-        ("Total", _grouped_bar(total_df, unit=section.unit, scale=scale)),
+        ("Total (producers)" if positive_total else "Total",
+         _grouped_bar(total_df, unit=section.unit, scale=scale)),
     ]
     colors = tech_color_map()
     for label, table in stacks.items():
@@ -295,9 +300,39 @@ def operational_costs(ctx, node: str, section) -> go.Figure | None:
     return _table_comparison(ctx, node, section, key="cost.marginal", signed=True)
 
 
+def _has_table(ctx, node: str, key: str) -> bool:
+    """Every compared scenario's summary carries ``key`` for ``node``."""
+    scenarios = compared(ctx)
+    return bool(scenarios) and all(
+        data.table(node, key) is not None for data in scenarios.values()
+    )
+
+
 def capacities(ctx, node: str, section) -> go.Figure | None:
+    """Electricity capacities (D27), producers above zero and consumers below.
+
+    A summary written before D27 has no ``capacity.electricity`` table; when
+    one of the compared scenarios lacks it, every scenario is drawn from the
+    older ``capacity.power`` table instead, so the bars stay comparable.
+    """
+    if _has_table(ctx, node, "capacity.electricity"):
+        return _table_comparison(
+            ctx, node, section, key="capacity.electricity", signed=True,
+            scale=_CAPACITY_SCALE, positive_total=True,
+        )
+    logger.warning(
+        "section %s: a summary predates the electricity capacity table; "
+        "comparing the older power capacities for node %s", section.id, node,
+    )
     return _table_comparison(
         ctx, node, section, key="capacity.power", signed=False, scale=_CAPACITY_SCALE
+    )
+
+
+def heat_capacities(ctx, node: str, section) -> go.Figure | None:
+    """Heat generation capacities (D27); absent from summaries written before it."""
+    return _table_comparison(
+        ctx, node, section, key="capacity.heat", signed=False, scale=_CAPACITY_SCALE
     )
 
 

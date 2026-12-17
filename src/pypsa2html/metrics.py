@@ -83,11 +83,16 @@ PRICE_CARRIERS: dict[str, tuple[str, ...]] = {
 #: ratios and project files (absence is not a value).  Adding a table here is
 #: most of the cost of a new kind of metric.
 SOURCES: dict[str, dict[str, Any]] = {
+    # ``electricity`` (signed MW_e at the electricity buses) and ``heat``
+    # (MW_th delivered to heat buses) are read off the networks port by port
+    # (D27); ``power`` is the older nodal_capacities.csv table, kept so key
+    # figures and summaries written before D27 still read the same rows.
     "capacity": {
-        "kinds": ("power", "storage", "ccs"),
+        "kinds": ("power", "storage", "ccs", "electricity", "heat"),
         "default_kind": "power",
         "scale": 1e-3,
-        "units": {"power": "GW", "storage": "GWh", "ccs": "GW"},
+        "units": {"power": "GW", "storage": "GWh", "ccs": "GW", "electricity": "GW",
+                  "heat": "GW"},
         "missing": "zero",
     },
     "cost": {
@@ -173,6 +178,8 @@ TABLE_UNITS: dict[str, str] = {
     "capacity.power": "MW",
     "capacity.storage": "MWh",
     "capacity.ccs": "MW",
+    "capacity.electricity": "MW",
+    "capacity.heat": "MW",
     "cost": "EUR/year",
     "indicator": "",
     "self_sufficiency.ratio": "%",

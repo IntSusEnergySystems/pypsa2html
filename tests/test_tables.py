@@ -256,3 +256,16 @@ def test_sanitize_prices_drops_empty_bus_duals():
     assert pd.isna(out.iloc[2])
     assert pd.isna(out.iloc[3])
     assert out.iloc[4] == pytest.approx(-20.0)
+
+
+def test_capacities_exclude_drops_carriers_from_the_older_tables(tmp_path):
+    ctx = _tables_ctx(tmp_path)
+    assert "onshore wind" in capacity_table(ctx, "AA", "power").index
+    # Raw carrier or display name, fnmatch patterns; storage too.
+    ctx.config.capacities.exclude = ["onwind"]
+    ctx._files.clear()
+    power = capacity_table(ctx, "AA", "power")
+    assert power is None or "onshore wind" not in power.index
+    ctx.config.capacities.exclude = ["Grid-scale*"]
+    ctx._files.clear()
+    assert capacity_table(ctx, "AA", "storage") is None

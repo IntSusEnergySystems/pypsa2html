@@ -17,6 +17,7 @@ import pandas as pd
 from ..charts.base import OMIT_GROUP, apply_tech_map, omit_carriers
 from ..context import BuildContext
 from ..datafiles import load_taxonomy
+from .capacities import capacities_config, excluded, port_capacity_table
 from .capacity_filter import (
     capacity_keys_from_network,
     electric_output_scaling,
@@ -26,7 +27,7 @@ from .capacity_filter import (
 logger = logging.getLogger(__name__)
 
 CostKind = Literal["total", "capital", "marginal", "clustered"]
-CapacityKind = Literal["power", "storage", "ccs"]
+CapacityKind = Literal["power", "storage", "ccs", "electricity", "heat"]
 #: Capacities view of capture plant, rated on the fuel-input side (MW), not MW_e
 #: and not MtCO₂.  ``CCGT CC`` stays ungrouped so it remains a sibling of CCGT
 #: on the power panel.
@@ -643,13 +644,24 @@ def capacity_table(
 ) -> pd.DataFrame | None:
     """Installed capacities for ``node``. Power in MW; storage in MWh.
 
-    By default (``features.capacity_filter: bus_carrier``) only carriers that
+    ``electricity`` and ``heat`` are read off the solved networks, port by
+    port -- see :mod:`pypsa2html.extract.capacities` (D27): MW_e delivered
+    (positive) or drawn (negative) at the electricity buses, MW_th delivered
+    at the heat buses.
+
+    ``power``, ``storage`` and ``ccs`` come from ``nodal_capacities.csv``.  By
+    default (``features.capacity_filter: bus_carrier``) only carriers that
     attach to electricity / heat / H2 service buses — or energy-storage Store
     buses — are kept.  See :mod:`pypsa2html.extract.capacity_filter`.
-
     Nuclear is re-attributed from the solved network (delivery bus ×
     efficiency) because the nodal CSV stores it under the EU uranium bus.
+
+    Carriers and display names matched by ``capacities.exclude`` are dropped
+    from every kind.
     """
+    if kind in ("electricity", "heat"):
+        return port_capacity_table(ctx, node, kind)
+    patterns = capacities_config(ctx).exclude
     raw = _load_nodal(ctx, "csvs/nodal_capacities.csv")
     if raw is None:
         return None
@@ -686,6 +698,8 @@ def capacity_table(
             df = df.loc[df["carrier"].astype(str) != "nuclear"]
 
     df = _apply_capacity_filter(df, ctx, kind) if not df.empty else df
+    if patterns and not df.empty and "carrier" in df.columns:
+        df = df.loc[~excluded(df["carrier"], patterns)]
 
     years_in_csv = (
         [c for c in df.columns if str(c).isdigit()] if not df.empty else []
@@ -725,6 +739,8 @@ def capacity_table(
             table.loc["nuclear"] = nuclear.reindex(table.columns).fillna(0.0)
 
     table = table.loc[~(table == 0).all(axis=1)]
+    if patterns:
+        table = table.loc[~excluded(table.index, patterns)]
     if table.empty:
         return None
 

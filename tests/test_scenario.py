@@ -96,3 +96,37 @@ def test_cumulative_emissions_reads_the_indicator_table():
     fig = sc.cumulative_emissions(_ctx({"A": a}), "AA", section)
     assert fig is not None
     assert list(fig.data[0].x) == [2030, 2050]
+
+
+def _signed() -> pd.DataFrame:
+    return pd.DataFrame({"2030": [1000.0, -300.0], "2050": [2000.0, -800.0]},
+                        index=["onshore wind", "heat pump"])
+
+
+CAPACITIES = SimpleNamespace(id="scenario_capacities", title="Electricity capacities", unit="GW")
+
+
+def test_capacities_compare_the_signed_electricity_table():
+    a = FakeData(tables={("AA", "capacity.electricity"): _signed(),
+                         ("AA", "capacity.power"): _costs(1.0, 2.0)}, label="A")
+    b = FakeData(tables={("AA", "capacity.electricity"): _signed() * 2,
+                         ("AA", "capacity.power"): _costs(1.0, 2.0)}, label="B")
+    fig = sc.capacities(_ctx({"A": a, "B": b}), "AA", CAPACITIES)
+    assert _buttons(fig)[0] == "Total (producers)"
+    # The total counts the producers only: 1 GW of wind in A, 2 GW in B (2030).
+    totals = fig.data[0]
+    assert list(totals.y)[0] == 1.0
+    assert any(t.name == "heat pump" and min(t.y) < 0 for t in fig.data)
+
+
+def test_capacities_fall_back_to_the_older_table_for_old_summaries(caplog):
+    a = FakeData(tables={("AA", "capacity.electricity"): _signed(),
+                         ("AA", "capacity.power"): _costs(1.0, 2.0)}, label="A")
+    old = FakeData(tables={("AA", "capacity.power"): _costs(3.0, 4.0)}, label="B")
+    with caplog.at_level(logging.WARNING):
+        fig = sc.capacities(_ctx({"A": a, "B": old}), "AA", CAPACITIES)
+    assert "predates the electricity capacity table" in caplog.text
+    assert _buttons(fig)[0] == "Total"
+    assert not any(t.name == "heat pump" for t in fig.data)
+    heat = SimpleNamespace(id="scenario_heat_capacities", title="Heat", unit="GW")
+    assert sc.heat_capacities(_ctx({"B": old}, reference="B"), "AA", heat) is None

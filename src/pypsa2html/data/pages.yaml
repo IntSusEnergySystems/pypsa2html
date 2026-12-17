@@ -30,7 +30,7 @@ pages:
       - {id: key_figures,              title: Key figures,                     builder: keyfigures.scenario_table}
       - {id: key_figures_ghg,          title: CO2 emissions by sector,         builder: indicators.ghg_by_sector, unit: MtCO2eq}
       - {id: key_figures_costs,        title: Annual costs,                    builder: results.annual_costs,     unit: EUR/year}
-      - {id: key_figures_capacities,   title: Capacities,                      builder: results.capacities,       unit: GW}
+      - {id: key_figures_capacities,   title: Electricity capacities,          builder: results.capacities,       unit: GW}
 
   - id: emissions
     title: Emissions
@@ -95,8 +95,13 @@ pages:
   - id: capacities
     title: Capacities
     sections:
-      - {id: power_capacities,          title: Capacities,                         builder: results.capacities,                unit: GW}
-      - {id: power_capacities_by_tech,   title: Capacities by technology,           builder: results.capacities_by_tech,         unit: GW}
+      # Electricity (D27): MW_e at the electricity buses, producers above zero,
+      # consumers below; links that only move electricity are left out.
+      - {id: power_capacities,          title: Electricity capacities,             builder: results.capacities,                unit: GW}
+      - {id: power_capacities_by_tech,   title: Electricity capacities by technology, builder: results.capacities_by_tech,      unit: GW}
+      # Heat (D27): MW_th delivered to the heat buses (heat pumps at their
+      # time-mean COP, the heat side of CHPs, boilers, resistive heaters...).
+      - {id: heat_capacities,            title: Heat generation capacities,         builder: results.heat_capacities,           unit: GW}
       - {id: storage_capacities,         title: Storage capacities,                 builder: results.storage_capacities,        unit: GWh}
       - {id: storage_capacities_by_tech, title: Storage capacities by technology,   builder: results.storage_capacities_by_tech, unit: GWh}
       - {id: ccs_capacities,             title: CCS capacities (fuel input),        builder: results.ccs_capacities,            unit: GW}
@@ -163,7 +168,8 @@ pages:
       - {id: scenario_costs,         title: Annual costs,                    builder: scenario.costs,                unit: EUR/year}
       - {id: scenario_investment,    title: Annual investment costs,         builder: scenario.investment_costs,     unit: EUR/year}
       - {id: scenario_operational,   title: Annual operational costs,        builder: scenario.operational_costs,    unit: EUR/year}
-      - {id: scenario_capacities,    title: Capacities,                      builder: scenario.capacities,           unit: GW}
+      - {id: scenario_capacities,    title: Electricity capacities,          builder: scenario.capacities,           unit: GW}
+      - {id: scenario_heat_capacities, title: Heat generation capacities,    builder: scenario.heat_capacities,      unit: GW}
       - {id: scenario_storage,       title: Storage capacities,              builder: scenario.storage_capacities,   unit: GWh}
       - {id: scenario_cc,            title: CCS capacities (fuel input),     builder: scenario.cc_capacities,        unit: GW}
       - {id: energy_independence,    title: Energy independence,             builder: scenario.energy_independence,  unit: '%'}

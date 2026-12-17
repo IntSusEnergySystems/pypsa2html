@@ -459,6 +459,39 @@ class MapsConfig:
     grid: GridMapConfig = field(default_factory=GridMapConfig)
 
 
+#: Bus carriers that are electricity by default: the transmission level, DC
+#: buses and PyPSA-Eur's distribution level (rooftop PV, heat pumps and EV
+#: chargers sit on ``low voltage``).
+DEFAULT_ELECTRICITY_BUS_CARRIERS = ("AC", "DC", "low voltage")
+
+
+@dataclass
+class CapacitiesConfig:
+    """What the capacity charts count (D27)."""
+
+    #: Bus carriers that are electricity.  The electricity capacity chart
+    #: counts what a component delivers to (positive) or draws from
+    #: (negative) these buses; a link whose ports are all on them (a
+    #: transmission link, a feeder between voltage levels, a zone hub) moves
+    #: electricity without producing or consuming it and is left out.
+    electricity_bus_carriers: list[str] = field(
+        default_factory=lambda: list(DEFAULT_ELECTRICITY_BUS_CARRIERS)
+    )
+    #: Bus carriers that are delivered heat.  ``[]`` = every bus carrier
+    #: containing ``heat`` (vents excluded) that has a load attached somewhere
+    #: in the network, which leaves out PyPSA-Eur's heat-*source* buses
+    #: (``urban central geothermal heat``...).
+    heat_bus_carriers: list[str] = field(default_factory=list)
+    #: Carriers never shown on any capacity chart (power, electricity, heat,
+    #: storage, CCS): component carriers or display names, fnmatch patterns.
+    exclude: list[str] = field(default_factory=list)
+
+    def __post_init__(self):
+        self.electricity_bus_carriers = [str(c) for c in (self.electricity_bus_carriers or [])]
+        self.heat_bus_carriers = [str(c) for c in (self.heat_bus_carriers or [])]
+        self.exclude = [str(c) for c in (self.exclude or [])]
+
+
 @dataclass
 class SummaryConfig:
     """The ``summary.csv``/``summary.json`` a scenario build writes (D24)."""
@@ -553,6 +586,8 @@ class Config:
     kpis: list[KPI] = field(default_factory=list)
     #: Geographic inputs of the maps page.
     maps: MapsConfig = field(default_factory=MapsConfig)
+    #: What the capacity charts count (electricity / heat buses, exclusions).
+    capacities: CapacitiesConfig = field(default_factory=CapacitiesConfig)
     #: Directory the relative paths in this config resolve against.
     root: Path = field(default_factory=Path.cwd)
     raw: dict = field(default_factory=dict)
@@ -826,6 +861,7 @@ def load_config(path: str | Path, overrides: dict | None = None) -> Config:
         summary=_as_dataclass(SummaryConfig, dict(merged.get("summary", {}) or {})),
         kpis=kpis,
         maps=maps,
+        capacities=_as_dataclass(CapacitiesConfig, dict(merged.get("capacities", {}) or {})),
         root=root,
         raw=merged,
     )

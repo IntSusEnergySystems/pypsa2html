@@ -148,6 +148,32 @@ texts:
       Loading of the same branches, hour by hour, sorted from the busiest hour
       down. The dotted line is the limit; the width of the plateau at it is the
       number of congested hours.
+  key_figures_capacities:
+    default: >
+      Electricity capacities in GW at the grid: what each technology can
+      deliver (above zero) or draw (below zero). Transmission is not shown.
+  power_capacities:
+    default: >
+      Electricity capacity of every technology, in GW of electricity at the
+      grid: what it can deliver (<b>above zero</b>: power plants at their
+      electrical output, storage, battery dischargers) or draw (<b>below
+      zero</b>: heat pumps and electric boilers, electrolysers, battery and
+      vehicle chargers, at their electricity input). Lines, transmission and
+      distribution links only move electricity and are not shown.
+  power_capacities_by_tech:
+    default: >
+      The electricity capacities above, one panel per technology group:
+      above zero what the technology can deliver to the grid, below zero what
+      it can draw from it.
+  heat_capacities:
+    default: >
+      Heat output capacity of every technology feeding a heat bus (district
+      heating or the heat of buildings), in GW of heat. Heat pumps are rated at
+      their thermal output: electrical rating times the coefficient of
+      performance <b>averaged over the year</b> (the COP varies hour by hour
+      with the source temperature). CHPs count with their heat side, boilers
+      and resistive heaters with their output, thermal stores with their
+      discharge.
   clustered_costs:
     default: >
       Annual costs (annuities plus operating costs) in four groups.
@@ -213,6 +239,22 @@ maps:
     # A branch to a bus outside the focus is drawn this far (km) into that
     # bus's region (or up to the bus if closer); no polygon = a short stub.
     neighbour_reach_km: 40
+
+# What the capacity charts count (D27).
+capacities:
+  # Bus carriers that are electricity. The electricity capacity charts count
+  # what a component can deliver to (positive) or draw from (negative) these
+  # buses, in MW_e at that port; a link with all its ports on them
+  # (transmission, feeders between voltage levels, zone hubs) is left out.
+  electricity_bus_carriers: [AC, DC, low voltage]
+  # Bus carriers that are delivered heat. [] = every carrier containing "heat"
+  # (vents excluded) of a bus with a load attached, which leaves out
+  # PyPSA-Eur's heat-source buses (urban central geothermal heat, ...).
+  heat_bus_carriers: []
+  # Carriers never shown on any capacity chart (electricity, heat, and the
+  # older power / storage / CCS tables): raw carriers or display names,
+  # fnmatch patterns, e.g. [zone hub].
+  exclude: []
 
 scenarios: []
 
