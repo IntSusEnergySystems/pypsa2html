@@ -169,6 +169,12 @@ output:
   pages: [key_figures, emissions, sankeys, fec, demands, heat, costs, capacities, dispatch, maps]
   compare_url: ../../compare/index.html  # optional link from every scenario page
 
+maps:                                  # maps page (D26), all optional
+  focus: [BEWAL, BEVLG, BEBRU]         # locations the grid maps zoom on and rank
+  overlays:                            # finer polygons, e.g. the zones of a split region
+    - {file: data/grid/zones.geojson, name_column: zone, label_column: label, scenarios: ["*_zones*"]}
+  grid: {exclude_link_carriers: [zone hub]}   # virtual AC-AC links, not drawn
+
 compare:                               # the comparison report
   reference: scen_base                 # differences are taken against this run
   dir: results/times-pypsa/compare
@@ -491,12 +497,14 @@ pypsa2html/
 │   │   ├── emissions.py             carbon flows
 │   │   ├── balance.py               nodal supply/demand time series, annual balance
 │   │   ├── prices.py                nodal price statistics
+│   │   ├── grid.py                  branch loading, hours at the limit, congestion rent
 │   │   └── ev.py                    EV charging: natural vs smart, V2G
 │   ├── charts/                    tidy tables → plotly figures
 │   │   ├── base.py                  shared chart helpers
 │   │   ├── sankey.py  indicators.py      energy/carbon Sankeys, indicator charts
 │   │   ├── results.py               costs, capacities, demands
-│   │   ├── dispatch.py  maps.py     time series, geographic maps
+│   │   ├── dispatch.py  maps.py     time series, geographic maps (PNG)
+│   │   ├── grid.py                  interactive congestion and nodal-price maps
 │   │   ├── ev.py                    EV charging weeks + annual split
 │   │   ├── keyfigures.py            key-figures table of one scenario
 │   │   ├── comparison.py            comparison key figures, KPI charts, provenance
@@ -612,6 +620,7 @@ pair of rules is in [`examples/snakemake/`](examples/snakemake/).
 | Dispatch, maps, scenario overview | `charts/dispatch` `charts/maps` `charts/scenario` | done, tested |
 | District heating as a year (store, electricity-price groups, earnings test) | `extract/district_heating` `charts/district_heating` | new, tested |
 | EV charging (natural vs smart, V2G) | `extract/ev` `charts/ev` | new, tested |
+| Grid congestion and nodal prices (interactive maps, ranking, duration curves; D26) | `extract/grid` `charts/grid` `geodata` | new, tested |
 | Self-sufficiency (primary energy, electricity) | `indicators` `charts/indicators` `charts/scenario` | new, tested |
 | Sensitivity analyses (parameter sweeps) | `config` `pages` `charts/sensitivity` | new, tested |
 | Scenario summaries, key figures, comparison report | `metrics` `summary` `compare` `charts/keyfigures` `charts/comparison` `extract/prices` | new, tested |

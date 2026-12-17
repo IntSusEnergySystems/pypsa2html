@@ -383,6 +383,48 @@ class OutputConfig:
 
 
 @dataclass
+class GridMapConfig:
+    """The interactive electricity-grid sections of the maps page (D26)."""
+
+    #: Share of a branch's usable capacity (``s_nom_opt x s_max_pu``, or
+    #: ``p_nom_opt x p_max_pu``) from which an hour counts as *at the limit*.
+    limit: float = 0.99
+    #: Second, softer threshold shown beside it ("near the limit").
+    near: float = 0.9
+    #: Top of the congestion colour scale, as a share of the year's hours;
+    #: branches above it share the darkest colour.
+    congestion_scale_max: float = 0.25
+    #: Link carriers never drawn nor ranked: virtual links of the model (e.g.
+    #: the hub links that feed the zones of a split region). Every other link
+    #: between two AC buses is drawn as a transmission branch.
+    exclude_link_carriers: list[str] = field(default_factory=list)
+    #: Branches listed in the ranking and loading-duration charts.
+    top: int = 15
+
+
+@dataclass
+class MapsConfig:
+    """Geographic inputs shared by the maps page."""
+
+    #: Onshore regions GeoJSON, relative to ``root``.  ``None`` = look for
+    #: ``regions_onshore_base_s_{clusters}.geojson`` in the scenario's resources
+    #: directory, then in each parent directory up to ``root`` (PyPSA-Eur's
+    #: shared resources sit above the per-scenario ones).
+    regions_file: str | None = None
+    #: Extra polygon layers drawn over the regions on the interactive grid
+    #: maps, e.g. the zones a region is split into: a list of
+    #: ``{file, name_column, label_column, scenarios}``.  Only the features
+    #: named after a bus of the network (``name``, or ``name`` + a space +
+    #: suffix, as in ``Z1 HV``) are drawn; ``scenarios`` (fnmatch patterns,
+    #: optional) restricts an entry to the runs it describes.
+    overlays: list[dict] = field(default_factory=list)
+    #: Locations (``n.buses.location``) the interactive grid maps zoom on and
+    #: rank branches for; ``[]`` = every real location.
+    focus: list[str] = field(default_factory=list)
+    grid: GridMapConfig = field(default_factory=GridMapConfig)
+
+
+@dataclass
 class SummaryConfig:
     """The ``summary.csv``/``summary.json`` a scenario build writes (D24)."""
 
@@ -474,6 +516,8 @@ class Config:
     summary: SummaryConfig = field(default_factory=SummaryConfig)
     #: Key figures: packaged defaults (data/kpis.yaml) merged with ``kpis:``.
     kpis: list[KPI] = field(default_factory=list)
+    #: Geographic inputs of the maps page.
+    maps: MapsConfig = field(default_factory=MapsConfig)
     #: Directory the relative paths in this config resolve against.
     root: Path = field(default_factory=Path.cwd)
     raw: dict = field(default_factory=dict)
@@ -722,6 +766,16 @@ def load_config(path: str | Path, overrides: dict | None = None) -> Config:
     _move_comparison_pages(output, compare, landing)
     kpis = load_kpis(merged.get("kpis") or [], defaults=bool(merged.get("kpi_defaults", True)))
 
+    maps_raw = dict(merged.get("maps", {}) or {})
+    grid = _as_dataclass(GridMapConfig, dict(maps_raw.pop("grid", {}) or {}))
+    maps = _as_dataclass(MapsConfig, maps_raw)
+    maps.grid = grid
+    maps.overlays = list(maps.overlays or [])
+    for overlay in maps.overlays:
+        if not isinstance(overlay, dict) or "file" not in overlay:
+            raise ValueError("each maps.overlays entry needs at least a 'file'")
+    maps.focus = [str(code) for code in (maps.focus or [])]
+
     cfg = Config(
         project=_as_dataclass(ProjectConfig, dict(merged.get("project", {}))),
         model=model,
@@ -736,6 +790,7 @@ def load_config(path: str | Path, overrides: dict | None = None) -> Config:
         compare=compare,
         summary=_as_dataclass(SummaryConfig, dict(merged.get("summary", {}) or {})),
         kpis=kpis,
+        maps=maps,
         root=root,
         raw=merged,
     )

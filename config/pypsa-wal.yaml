@@ -70,6 +70,16 @@ output:
   shared_maps: true
   plotly: cdn
 
+# The interactive grid maps zoom on Belgium; a zonal run (regions split into
+# 380/150 kV zones) also draws its zone outlines and hides the virtual hub links.
+maps:
+  focus: [BEWAL, BEVLG, BEBRU]
+  overlays:
+    - {file: data/walloon/grid_be/zbe/zones.geojson, name_column: zone, label_column: label,
+       scenarios: ["*_zbe*"]}
+  grid:
+    exclude_link_carriers: [zone hub]
+
 # The comparison report, built from every scenario's summary.csv/summary.json
 # by `pypsa2html build` (two or more scenarios) or `pypsa2html compare`.
 compare:

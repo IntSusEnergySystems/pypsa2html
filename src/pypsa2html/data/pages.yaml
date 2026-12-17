@@ -131,6 +131,10 @@ pages:
     # Maps do not depend on the selected node -- see output.shared_maps.
     shared: true
     sections:
+      - {id: map_grid_congestion,    title: Electricity grid — congestion,   builder: grid.congestion_map}
+      - {id: map_grid_prices,        title: Electricity grid — nodal prices, builder: grid.price_map}
+      - {id: grid_congestion_ranking, title: Branches most often at their limit, builder: grid.congestion_ranking, unit: h/year}
+      - {id: grid_loading_duration,  title: Loading-duration curves,         builder: grid.loading_duration, unit: '%'}
       - {id: map_costs,              title: System cost map,                 builder: maps.costs}
       - {id: map_hydrogen,           title: Hydrogen network,                builder: maps.hydrogen}
       - {id: map_gas,                title: Gas network,                     builder: maps.gas}

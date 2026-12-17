@@ -309,12 +309,9 @@ def _horizon_fragment(title: str, images: list[tuple[int, str]]) -> str:
 # ---------------------------------------------------------------------------
 
 def _geojson_path(ctx) -> Path | None:
-    clusters = getattr(ctx.config.model, "clusters", "adm")
-    path = Path(ctx.resources_dir) / f"regions_onshore_base_s_{clusters}.geojson"
-    if not path.exists():
-        logger.warning("regions geojson not found: %s", path)
-        return None
-    return path
+    from ..geodata import regions_path
+
+    return regions_path(ctx)
 
 
 def _load_regions(ctx) -> gpd.GeoDataFrame | None:

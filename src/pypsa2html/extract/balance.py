@@ -122,7 +122,12 @@ def energy_balance(
         else (None if ctx.is_aggregate(node) else [node])
     )
     resolver = ctx.resolver(horizon)
-    supply = _branch_flows(n, resolver, buses, locations)
+    # On the AC layer the exchange is the ``Imports_Exports`` column below, so
+    # the transmission branches are left out here: kept, they were stacked a
+    # second time as "transmission lines", a series identical to it.
+    supply = _branch_flows(
+        n, resolver, buses, locations, skip_transmission=(carrier == "AC")
+    )
     supply = _one_port_flows(n, resolver, buses, locations, supply)
 
     if carrier == "AC":
@@ -173,11 +178,70 @@ _ONE_PORT_COMPONENT = {
 }
 
 
-def _branch_flows(n, resolver, buses: pd.Index, locations: list[str] | None) -> pd.DataFrame:
+#: Bus carriers between which a link is a transmission branch (see
+#: :func:`transmission_links`).
+TRANSMISSION_BUS_CARRIERS = ("AC",)
+
+
+def branch_carriers(static: pd.DataFrame, component: str) -> pd.Series:
+    """The ``carrier`` of each branch, filled where the model leaves it out.
+
+    PyPSA's ``Transformer`` has no carrier attribute, and a ``Line`` written
+    without one reads as ``""``: both are AC transmission, so a missing or
+    empty carrier of a passive branch reads ``"AC"`` and of a link reads the
+    component name.  Grouping by ``static["carrier"]`` raised a ``KeyError``
+    on the first network with transformers (a zonal split of a region).
+    """
+    default = "AC" if component in ("Line", "Transformer") else component
+    if "carrier" not in static.columns:
+        return pd.Series(default, index=static.index, dtype=object)
+    carrier = static["carrier"].astype(object)
+    missing = carrier.isna() | (carrier.astype(str) == "")
+    return carrier.where(~missing, default)
+
+
+def transmission_links(n, bus_carriers: tuple[str, ...] = TRANSMISSION_BUS_CARRIERS) -> pd.Index:
+    """Links that move electricity between two AC buses.
+
+    A ``DC`` interconnector is one, but so is any AC-to-AC link a model adds to
+    carry power between places (a ``B2B`` converter, the feeder of a sub-region,
+    the export cable of an offshore hub): the bus carriers decide, not a list of
+    link carriers.  A link *inside* a node (both ends there) contributes only
+    its losses to that node's exchange, so the hub links of a zonal split do no
+    harm.
+    """
+    links = n.links
+    if links.empty:
+        return links.index
+    carrier = n.buses["carrier"]
+    c0 = links.bus0.map(carrier)
+    c1 = links.bus1.map(carrier)
+    return links.index[c0.isin(bus_carriers) & c1.isin(bus_carriers)]
+
+
+def _branch_flows(
+    n,
+    resolver,
+    buses: pd.Index,
+    locations: list[str] | None,
+    *,
+    skip_transmission: bool = False,
+) -> pd.DataFrame:
+    """Inflow of every branch port on ``buses`` of ``locations``, by carrier.
+
+    ``skip_transmission`` leaves out lines, transformers and
+    :func:`transmission_links`, whose net effect on a node is its exchange.
+    """
     parts: list[pd.DataFrame] = []
+    skip_links = transmission_links(n) if skip_transmission else None
     for component in n.iterate_components(n.branch_components):
+        if skip_transmission and component.name in n.passive_branch_components:
+            continue
         n_port = 4 if component.name == "Link" else 2
         static = component.df
+        if skip_links is not None and component.name == "Link":
+            static = static.drop(skip_links, errors="ignore")
+        carriers = branch_carriers(static, component.name)
         comp_key = _BRANCH_COMPONENT.get(component.name, f"{component.name.lower()}s")
         for port in range(n_port):
             key = f"p{port}"
@@ -193,7 +257,7 @@ def _branch_flows(n, resolver, buses: pd.Index, locations: list[str] | None) -> 
             if not len(sel):
                 continue
             pnl = (-1) * component.pnl[key].loc[:, sel]
-            parts.append(pnl.T.groupby(static.loc[sel, "carrier"]).sum().T)
+            parts.append(pnl.T.groupby(carriers.loc[sel]).sum().T)
     if not parts:
         return pd.DataFrame(index=n.snapshots)
     return pd.concat(parts, axis=1)
@@ -224,28 +288,37 @@ def _one_port_flows(
 def import_export_series(n, resolver, locations: list[str] | None) -> pd.Series:
     """Hourly **net** electricity exchange of ``locations``, MW, + = inflow.
 
-    Sums the AC lines and DC links that cross the boundary, taking each branch
-    at the end that touches the node, so line losses stay outside. Public
-    because :mod:`pypsa2html.indicators` needs the same quantity to draw the
-    import and export arrows of the energy Sankey — see D20.
+    Sums the lines, transformers and :func:`transmission_links` that cross the
+    boundary, taking each branch at the end that touches the node, so line
+    losses stay outside. A branch with both ends inside the node adds only its
+    losses (zero for a lossless one): the corridors between the zones of a
+    split region are internal to it. Public because
+    :mod:`pypsa2html.indicators` needs the same quantity to draw the import and
+    export arrows of the energy Sankey — see D20.
     """
-    if locations is None:
-        ac_out = n.lines_t.p0.sum(axis=1)
-        ac_in = n.lines_t.p1.sum(axis=1)
-        dc = n.links.carrier == "DC"
-        dc_out = n.links_t.p0.loc[:, dc].sum(axis=1)
-        dc_in = n.links_t.p1.loc[:, dc].sum(axis=1)
-    else:
-        bus0 = resolver.bus_nodes(n.lines.bus0)
-        bus1 = resolver.bus_nodes(n.lines.bus1)
-        ac_out = n.lines_t.p0.loc[:, bus0.isin(locations)].sum(axis=1)
-        ac_in = n.lines_t.p1.loc[:, bus1.isin(locations)].sum(axis=1)
-        dc_links = n.links.index[n.links.carrier == "DC"]
-        dc_bus0 = resolver.bus_nodes(n.links.loc[dc_links, "bus0"])
-        dc_bus1 = resolver.bus_nodes(n.links.loc[dc_links, "bus1"])
-        dc_out = n.links_t.p0.loc[:, dc_links[dc_bus0.isin(locations)]].sum(axis=1)
-        dc_in = n.links_t.p1.loc[:, dc_links[dc_bus1.isin(locations)]].sum(axis=1)
-    merged = pd.concat([ac_out, ac_in, dc_out, dc_in], axis=1)
+    parts: list[pd.Series] = []
+    branches = [
+        (n.lines, n.lines_t),
+        (n.transformers, n.transformers_t),
+    ]
+    links = transmission_links(n)
+    branches.append((n.links.loc[links], n.links_t))
+    for static, dynamic in branches:
+        if static.empty:
+            continue
+        for port in (0, 1):
+            frame = dynamic[f"p{port}"] if f"p{port}" in dynamic else None
+            if frame is None or frame.empty:
+                continue
+            names = static.index
+            if locations is not None:
+                ends = resolver.bus_nodes(static[f"bus{port}"])
+                names = names[ends.isin(locations).to_numpy()]
+            names = names.intersection(frame.columns)
+            parts.append(frame.loc[:, names].sum(axis=1))
+    if not parts:
+        return pd.Series(0.0, index=n.snapshots)
+    merged = pd.concat(parts, axis=1)
     return -merged.sum(axis=1)
 
 

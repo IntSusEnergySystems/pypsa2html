@@ -913,3 +913,71 @@ group.
 (`dh_year`, `dh_storage`, `dh_by_price`, `dh_electric_heat`); `plots:` switches any
 of them off and nothing else reads their modules.
 
+
+## D26 — The grid is shown as congestion and prices, on an interactive map that zooms on the study area
+
+**Problem.** The maps page had three static PNGs (system cost per GDP, hydrogen
+and gas networks) drawn at a fixed Europe-wide extent. A model of a few regions
+became a dot in the middle of the picture, and a model that splits a region into
+zones with a 380 kV and a 150 kV level (pypsa-wal's Belgian zones, December 2026)
+could not be read at all: nothing said which corridors bind. Three bugs surfaced
+on that first zonal run:
+
+* the PNG maps never rendered for a project that shares resources between runs
+  (the regions GeoJSON sits above the per-run resources directory);
+* every AC balance (power dispatch, electricity key figures) crashed on the
+  first network with `Transformer`s, which have no `carrier`;
+* the AC dispatch stacked the exchange twice, as "transmission lines" and as
+  `Imports_Exports` — two identical series — since the dispatch charts were
+  written; and a region fed through an AC-AC link (Brussels from a Flemish
+  zone) showed its import as a technology, because only `carrier == "DC"`
+  links counted as exchange.
+
+**Decision.** Four sections at the top of the maps page, fed by one per-horizon
+table (`extract/grid.py`):
+
+1. *Congestion map* — every branch (lines, transformers, links between two AC
+   buses) with width = **usable** capacity (`s_nom_opt × s_max_pu`, the limit the
+   optimiser works with) and colour = **share of the hours at that limit**
+   (≥ `maps.grid.limit`, 0.99), grey when never reached; an arrowhead for the net
+   flow direction; a transformer, whose two ends share a point, as a coloured
+   ring. Corridors joining the same two points (380 kV beside 150 kV, AC beside
+   DC) are fanned out. Hover gives capacity, expansion, hours at / near the limit,
+   mean loading, flows both ways and the congestion rent.
+2. *Nodal price map* — the time-averaged marginal price of each AC bus, buses at
+   one point drawn as concentric discs, lowest voltage inside, so a price step
+   across a transformer is visible as a ring of another colour.
+3. *Ranking* — the branches most often at their limit (hours at / near it).
+4. *Loading-duration curves* of the same branches.
+
+Plotly `geo` axes, not cartopy: the map pans and zooms in the page and needs no
+tile server. The extent comes from `maps.focus` (locations); polygons from the
+regions file plus `maps.overlays` (e.g. zone outlines), each overlay cut to the
+features named after a bus and, optionally, to the scenarios matching its
+`scenarios` patterns. `maps.grid.exclude_link_carriers` hides virtual AC-AC
+links (a split region's hub feeders).
+
+**Why hours at the limit and not mean loading.** A branch only costs something
+(a price difference between its ends, a reason to build) in the hours it sits at
+its limit. Mean loading mixes a line that is half-loaded all year with one that is
+idle half the year and saturated the other half; the first never constrained the
+dispatch, the second did for 4 380 h. Mean loading and the rent are in the hover.
+
+**The exchange is now counted once.** `energy_balance(…, "AC")` leaves out
+lines, transformers and AC-AC links (the exchange is the `Imports_Exports`
+column), and `import_export_series` reads lines, transformers and every AC-AC
+link. Corridors inside a node add only their losses, so the internal grid of a
+split region never shows as trade. The published single-region reports change
+in one way: the duplicated "transmission lines" area disappears from the AC
+dispatch.
+
+| | Pro | Con |
+|---|---|---|
+| **Interactive congestion and price maps (chosen)** | Readable at any granularity; numbers on hover; zooms on the study area; no extra dependency | Larger HTML (polygons per page); plotly's 50 m coastline is coarse |
+| *Cartopy PNG with a zoomed extent* | Same look as the other maps | No hover, so the numbers need a table beside it; parallel corridors unreadable |
+| *Colour by mean loading* | Familiar | Does not say which branches bind (see above) |
+| *Colour by shadow price* | The exact economic signal | PyPSA-Eur does not store line duals by default; the rent (flow × price difference) carries the same message from what is stored |
+
+**Reversibility: High** — four manifest entries (`map_grid_congestion`,
+`map_grid_prices`, `grid_congestion_ranking`, `grid_loading_duration`); `plots:`
+switches any of them off. The balance changes are local to `extract/balance.py`.

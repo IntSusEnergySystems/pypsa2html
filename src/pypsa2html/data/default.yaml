@@ -120,6 +120,29 @@ plots: {}
 texts:
   # Library default for the grouped cost chart; a project's own `texts:`
   # entry for the same section id replaces it.
+  map_grid_congestion:
+    default: >
+      Every transmission branch of the model. <b>Width</b>: usable capacity
+      (rating times the security margin the optimiser works with).
+      <b>Colour</b>: share of the hours at that limit, grey for a branch that
+      never reached it. The <b>arrowhead</b> points along the net annual flow.
+      A <b>ring</b> marks a transformer between two voltage levels of one place.
+      Hover a midpoint or a ring for the numbers; drag and scroll to zoom.
+  map_grid_prices:
+    default: >
+      Mean marginal electricity price of each bus over the year (time-averaged).
+      Buses at one place are drawn as concentric discs, the lowest voltage
+      inside: a ring of another colour is a price step across a transformer.
+      Price differences between neighbouring buses are what congestion costs.
+  grid_congestion_ranking:
+    default: >
+      Hours per year each branch spent at its usable capacity (dark) and above
+      the softer threshold (light), for the branches of the map's focus.
+  grid_loading_duration:
+    default: >
+      Loading of the same branches, hour by hour, sorted from the busiest hour
+      down. The dotted line is the limit; the width of the plateau at it is the
+      number of congested hours.
   clustered_costs:
     default: >
       Annual costs (annuities plus operating costs) in four groups.
@@ -148,6 +171,29 @@ features:
   # import (not mined here, thermal losses included); "electricity" books the
   # kWh the reactors produce as domestic. Electricity independence is unchanged.
   nuclear_primary: uranium
+
+# Geographic inputs of the maps page (`output.pages: [..., maps]`).
+maps:
+  # Onshore regions GeoJSON, relative to root. null = look for
+  # regions_onshore_base_s_{clusters}.geojson in the scenario's resources
+  # directory, then in each parent up to root (PyPSA-Eur shared resources).
+  regions_file: null
+  # Extra polygon layers for the interactive grid maps, e.g. the zones a region
+  # is split into. Only features named after a bus of the network (`Z1`, or
+  # `Z1` + " " + suffix as in `Z1 HV`) are drawn.
+  # `scenarios` (fnmatch patterns, optional) limits an entry to some runs.
+  #   overlays:
+  #     - {file: data/grid/zones.geojson, name_column: zone, label_column: label,
+  #        scenarios: ["*_zones*"]}
+  overlays: []
+  # Locations the grid maps zoom on and rank branches for; [] = every location.
+  focus: []
+  grid:
+    limit: 0.99                 # share of usable capacity counted as "at the limit"
+    near: 0.9                   # softer threshold, shown beside it
+    congestion_scale_max: 0.25  # top of the colour scale, share of the hours
+    exclude_link_carriers: []   # virtual AC-AC links never drawn (hub links, ...)
+    top: 15                     # branches in the ranking / duration charts
 
 scenarios: []
 
