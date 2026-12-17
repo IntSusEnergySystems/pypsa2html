@@ -981,3 +981,102 @@ dispatch.
 **Reversibility: High** — four manifest entries (`map_grid_congestion`,
 `map_grid_prices`, `grid_congestion_ranking`, `grid_loading_duration`); `plots:`
 switches any of them off. The balance changes are local to `extract/balance.py`.
+
+## D27 — Capacities are counted at a port; grid maps say what a branch is and where it goes
+
+**Problem.** The first zonal run (pypsa-wal's Belgian zones, December 2026)
+showed two kinds of defect.
+
+*Capacity charts.* The power-capacity chart summed `p_nom` per carrier from
+`nodal_capacities.csv`. Every link attached to an electricity bus counted, so
+the virtual `zone hub` feeders of a split region (`p_nom = 1e5`) appeared as a
+100 GW "capacity" in Wallonia beside the power plants; transmission lines,
+distribution feeders and pipelines stood in the same stack as generation; and
+the bars mixed conventions (a CCGT's output, an electrolyser's input, a heat
+pump's heat). There was no heat-capacity view at all.
+
+*Grid maps (D26).* The zone outlines drawn as an overlay read as provinces;
+the 150 kV corridors of a one-bus zone, which end on its 380 kV bus, were drawn
+and labelled as 380 kV; nothing told AC from DC or high from lower voltage;
+parallel corridors were shifted sideways so that neither touched its bus; and a
+branch to a neighbour was cut to a stub of 9 % of the map width, which left the
+Nemo DC link to Great Britain ending in the sea.
+
+**Decision — capacities.** Two tables read off the solved networks, port by
+port (`extract/capacities.py`), each row attributed to the location of the bus
+it is counted at:
+
+* `capacity.electricity` — MW_e at the electricity buses
+  (`capacities.electricity_bus_carriers`, default `AC`, `DC`, `low voltage`):
+  **positive** for what can be delivered (generators and storage units on an
+  electricity bus, links whose output is electricity and whose input is not:
+  power plants, CHPs, fuel cells, battery dischargers, V2G), **negative** for
+  what can be drawn (links from electricity to another carrier: heat pumps,
+  resistive heaters, electrolysers, chargers, DAC). A link whose ports are all
+  electricity buses (transmission, feeders between voltage levels, zone hubs),
+  lines, transformers and everything that never touches an electricity bus are
+  left out. Drawn by `power_capacities`, `power_capacities_by_tech` (new
+  panels: PV, wind, nuclear, CCGT/OCGT, CHP, battery, power-to-heat,
+  electrolysis) and `key_figures_capacities`.
+* `capacity.heat` — MW_th delivered to the heat buses (default: carriers
+  containing `heat` with a load attached, which leaves out PyPSA-Eur's
+  heat-*source* buses), from links with a non-heat input and from generators
+  on heat buses. New section `heat_capacities`.
+
+The capacity at a port is `p_nom_opt × |efficiency_i|`, a time-varying
+efficiency entering as its weighted time mean — a heat pump rated 1 MW_e with
+a mean COP of 3 counts 3 MW_th, which the section text says. The direction a
+link can run (`p_max_pu > 0`, `p_min_pu < 0`) decides which ports are inputs,
+so PyPSA-Eur's *reversed* heat pumps (`bus0` heat, `efficiency = 1/COP`,
+`p_max_pu = 0`) come out right without a carrier rule, and a link allowed both
+ways is counted in each direction.
+
+`capacities.exclude` (fnmatch patterns on raw carriers or display names, empty
+by default) drops carriers from every capacity table, old and new.
+
+The older `capacity.power` table is unchanged and still written to the
+summaries: the packaged key figures read its rows, and a comparison must read
+summaries written before this decision. The comparison's capacity chart draws
+`capacity.electricity` when every compared summary has it, the older table for
+all of them otherwise (with a warning), never a mix; its *Total* counts the
+producers only.
+
+**Decision — grid maps.**
+
+* Regions: the focus regions are filled in distinct light colours
+  (`maps.grid.focus_colors`, else an automatic palette), the others in a
+  neutral grey; features of the regions file named after the buses of one
+  location (zones) are merged into it. `maps.overlays` stay configured but are
+  drawn on the grid maps only with `maps.grid.draw_overlays: true`.
+* Voltage: a branch's own voltage from a static column
+  (`maps.grid.voltage_column`, default `v_nom_line`), else the buses' — the
+  lower end of a line or link, the upper end of a transformer.
+* Styles: AC at or above `maps.grid.hv_threshold_kv` (220) solid, below it
+  dashed, DC links (`maps.grid.dc_carriers`) dotted on a dark outline; colour
+  and width keep their meaning. A legend entry per style present.
+* Phase-shifting transformers (`maps.grid.phase_shifters`, branch names, empty
+  by default): a diamond on the branch near its focus end, with a legend entry.
+* Parallel corridors are **bent**, not shifted: a symmetric fan of quadratic
+  Bézier curves (15 points) whose ends are exactly the bus points; the arrow
+  and the hover point sit at the apex with the bearing of the tangent there
+  (which, for a quadratic Bézier at t = ½, is the chord's). A single corridor
+  stays straight.
+* A branch to a bus outside the focus is drawn towards that bus until it is
+  `maps.grid.neighbour_reach_km` (40 km) inside the bus's region polygon, or
+  up to the bus if it is closer; the end carries the bus name; without a
+  polygon it falls back to the old stub. The map extent grows to show these
+  ends.
+
+| | Pro | Con |
+|---|---|---|
+| **Port-based tables from the networks (chosen)** | One rule for every technology, including ones the taxonomy has never seen; signs and units are physical; no 100 GW feeders; heat capacities come for free | Needs the networks (as the utilisation charts already do); the base-year column of `model.base_year` is not merged into the new tables |
+| *Keep `nodal_capacities.csv` and add carriers to a denylist* | Smallest change | The next virtual link breaks the chart again; signs and units stay mixed |
+| *Change the meaning of `capacity.power`* | One table | Breaks every key figure and every summary written before |
+| **Bent corridors, region-reach neighbour ends (chosen)** | Lines end on their buses; a neighbour's line ends on its land; works for any granularity | A few more points per branch in the HTML |
+| *Sideways shift / fixed stubs (before)* | Simple | Ends float off the buses; long stubs end in the sea |
+
+**Reversibility: High** — the older table is still computed
+(`capacity_table(..., "power")`), so pointing the three sections back at it is
+one line per builder; the map changes are local to `charts/grid.py` and
+largely switchable by configuration (`draw_overlays`, `neighbour_reach_km`,
+`hv_threshold_kv`, `voltage_column: null`).

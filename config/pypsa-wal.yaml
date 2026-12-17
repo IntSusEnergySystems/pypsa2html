@@ -70,8 +70,11 @@ output:
   shared_maps: true
   plotly: cdn
 
-# The interactive grid maps zoom on Belgium; a zonal run (regions split into
-# 380/150 kV zones) also draws its zone outlines and hides the virtual hub links.
+# The interactive grid maps zoom on Belgium, its three regions filled in light
+# colours; a zonal run (regions split into 380/150 kV zones) hides the virtual
+# hub links, and its corridors carry their own voltage in `v_nom_line` (the
+# default `grid.voltage_column`). The zone outlines stay available as an
+# overlay but are not drawn on the grid maps (`grid.draw_overlays: false`).
 maps:
   focus: [BEWAL, BEVLG, BEBRU]
   overlays:
@@ -79,6 +82,12 @@ maps:
        scenarios: ["*_zbe*"]}
   grid:
     exclude_link_carriers: [zone hub]
+    phase_shifters: []          # branch names of the phase-shifting transformers
+
+# The zone hub feeders also stay off the older power-capacity table (key
+# figures, summaries); the electricity chart leaves them out by construction.
+capacities:
+  exclude: [zone hub]
 
 # The comparison report, built from every scenario's summary.csv/summary.json
 # by `pypsa2html build` (two or more scenarios) or `pypsa2html compare`.

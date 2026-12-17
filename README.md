@@ -169,11 +169,24 @@ output:
   pages: [key_figures, emissions, sankeys, fec, demands, heat, costs, capacities, dispatch, maps]
   compare_url: ../../compare/index.html  # optional link from every scenario page
 
-maps:                                  # maps page (D26), all optional
-  focus: [BEWAL, BEVLG, BEBRU]         # locations the grid maps zoom on and rank
+maps:                                  # maps page (D26, D27), all optional
+  focus: [BEWAL, BEVLG, BEBRU]         # locations the grid maps zoom on, fill and rank
   overlays:                            # finer polygons, e.g. the zones of a split region
     - {file: data/grid/zones.geojson, name_column: zone, label_column: label, scenarios: ["*_zones*"]}
-  grid: {exclude_link_carriers: [zone hub]}   # virtual AC-AC links, not drawn
+  grid:
+    exclude_link_carriers: [zone hub]  # virtual AC-AC links, not drawn
+    voltage_column: v_nom_line         # a branch's own kV; else its buses'
+    hv_threshold_kv: 220               # AC at/above: solid; below: dashed; DC: dotted
+    dc_carriers: [DC]                  # link carriers drawn as DC
+    phase_shifters: []                 # branch names marked with a diamond
+    draw_overlays: false               # draw the overlays on the grid maps too
+    focus_colors: {}                   # {BEWAL: "#cfe2f3"}; default: a light palette
+    neighbour_reach_km: 40             # lines to a neighbour end this far inside it
+
+capacities:                            # what the capacity charts count (D27)
+  electricity_bus_carriers: [AC, DC, low voltage]
+  heat_bus_carriers: []                # [] = "heat" carriers of buses with a load
+  exclude: [zone hub]                  # carriers never shown (fnmatch), default []
 
 compare:                               # the comparison report
   reference: scen_base                 # differences are taken against this run
@@ -205,6 +218,24 @@ regions plus a `BE` group and an `EU` study-wide sum; landing `focus: BE`) and
 self-sufficiency can be read for the country; landing `focus: BEWAL`).
 
 ### Point of attention — capacity charts
+
+The **electricity** capacity charts (`power_capacities`,
+`power_capacities_by_tech`, `key_figures_capacities`) and the **heat**
+generation capacity chart (`heat_capacities`) are read off the solved networks,
+port by port (D27). Electricity is MW_e at the electricity buses
+(`capacities.electricity_bus_carriers`): producers above zero (generators and
+storage units on those buses, power plants, CHPs, fuel cells, battery
+dischargers), consumers below (heat pumps, resistive heaters, electrolysers,
+chargers, DAC). A link whose ports are all electricity buses — transmission,
+feeders between voltage levels, a split region's zone hubs — neither produces
+nor consumes and is not shown; nor are lines, transformers, pipelines or gas
+boilers. Heat is MW_th delivered to heat buses, a heat pump at its electrical
+rating times its time-mean COP. `capacities.exclude` drops any carrier or
+display name from every capacity chart.
+
+The older power-capacity table (`capacity.power`, which the packaged key
+figures read and the summaries still carry) and the storage and CCS charts
+come from `nodal_capacities.csv`, filtered as follows.
 
 PyPSA-Eur's `nodal_capacities.csv` lists *every* controllable component, including
 fuel-potential Generators (biogas on a biogas bus), unconstrained industry
@@ -429,7 +460,7 @@ it with `after: <id>`. A KPI reads one of these sources:
 
 | `source` | `kind` / `field` | rows are | default unit |
 |---|---|---|---|
-| `capacity` | `power` · `storage` · `ccs` | grouped technology names | GW / GWh |
+| `capacity` | `power` · `storage` · `ccs` · `electricity` (signed, D27) · `heat` (D27) | grouped technology names | GW / GWh |
 | `cost` | `total` · `capital` · `marginal` · `clustered` | grouped technology names | EUR/year |
 | `indicator` | `field:` an `Indicators` frame (`ghg_sector`, `fec_carrier`, …) | taxonomy codes | — |
 | `self_sufficiency` | `ratio` · `primary` · `electricity` | `primary`, `electricity` / `domestic`, `net_import` | % / TWh |
@@ -498,6 +529,7 @@ pypsa2html/
 │   │   ├── balance.py               nodal supply/demand time series, annual balance
 │   │   ├── prices.py                nodal price statistics
 │   │   ├── grid.py                  branch loading, hours at the limit, congestion rent
+│   │   ├── capacities.py            electricity (signed) and heat capacities by port
 │   │   └── ev.py                    EV charging: natural vs smart, V2G
 │   ├── charts/                    tidy tables → plotly figures
 │   │   ├── base.py                  shared chart helpers
@@ -620,7 +652,8 @@ pair of rules is in [`examples/snakemake/`](examples/snakemake/).
 | Dispatch, maps, scenario overview | `charts/dispatch` `charts/maps` `charts/scenario` | done, tested |
 | District heating as a year (store, electricity-price groups, earnings test) | `extract/district_heating` `charts/district_heating` | new, tested |
 | EV charging (natural vs smart, V2G) | `extract/ev` `charts/ev` | new, tested |
-| Grid congestion and nodal prices (interactive maps, ranking, duration curves; D26) | `extract/grid` `charts/grid` `geodata` | new, tested |
+| Grid congestion and nodal prices (interactive maps, ranking, duration curves; D26, D27) | `extract/grid` `charts/grid` `geodata` | new, tested |
+| Electricity (signed) and heat capacities by port (D27) | `extract/capacities` `charts/results` `charts/scenario` | new, tested |
 | Self-sufficiency (primary energy, electricity) | `indicators` `charts/indicators` `charts/scenario` | new, tested |
 | Sensitivity analyses (parameter sweeps) | `config` `pages` `charts/sensitivity` | new, tested |
 | Scenario summaries, key figures, comparison report | `metrics` `summary` `compare` `charts/keyfigures` `charts/comparison` `extract/prices` | new, tested |
