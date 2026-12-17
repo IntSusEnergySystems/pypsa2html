@@ -400,6 +400,41 @@ class GridMapConfig:
     exclude_link_carriers: list[str] = field(default_factory=list)
     #: Branches listed in the ranking and loading-duration charts.
     top: int = 15
+    #: Static column of ``n.lines`` / ``n.links`` / ``n.transformers`` holding a
+    #: branch's own nominal voltage (kV).  Where it is missing or empty the
+    #: voltage is read off the buses (the lower end for a line or link, the
+    #: higher one for a transformer).  ``null`` = always the buses.
+    voltage_column: str | None = "v_nom_line"
+    #: AC branches at or above this voltage (kV) are drawn solid, those below
+    #: it dashed.  A branch of unknown voltage counts as high voltage.
+    hv_threshold_kv: float = 220.0
+    #: Link carriers drawn as DC branches (dotted, dark outline).
+    dc_carriers: list[str] = field(default_factory=lambda: ["DC"])
+    #: Branch names (lines, transformers or links) that are phase-shifting
+    #: transformers: marked with a diamond near their focus end.
+    phase_shifters: list[str] = field(default_factory=list)
+    #: Draw ``maps.overlays`` (e.g. zone outlines) on the grid maps.  Off by
+    #: default: inner outlines read as administrative borders.
+    draw_overlays: bool = False
+    #: Fill colour of each focus location's region (``{location: colour}``);
+    #: locations not listed take the next colour of a light palette.  Other
+    #: regions are filled in a neutral light grey.
+    focus_colors: dict[str, str] = field(default_factory=dict)
+    #: How far (km) a branch to a bus outside the focus is drawn into that
+    #: bus's region before it stops (at the bus itself if that is closer).
+    #: Without a region polygon it falls back to a short stub.
+    neighbour_reach_km: float = 40.0
+
+    def __post_init__(self):
+        self.hv_threshold_kv = float(self.hv_threshold_kv)
+        self.neighbour_reach_km = float(self.neighbour_reach_km)
+        if self.neighbour_reach_km < 0:
+            raise ValueError("maps.grid.neighbour_reach_km must be >= 0")
+        self.dc_carriers = [str(c) for c in (self.dc_carriers or [])]
+        self.phase_shifters = [str(c) for c in (self.phase_shifters or [])]
+        self.exclude_link_carriers = [str(c) for c in (self.exclude_link_carriers or [])]
+        self.focus_colors = {str(k): str(v) for k, v in (self.focus_colors or {}).items()}
+        self.voltage_column = str(self.voltage_column) if self.voltage_column else None
 
 
 @dataclass
@@ -411,12 +446,12 @@ class MapsConfig:
     #: directory, then in each parent directory up to ``root`` (PyPSA-Eur's
     #: shared resources sit above the per-scenario ones).
     regions_file: str | None = None
-    #: Extra polygon layers drawn over the regions on the interactive grid
-    #: maps, e.g. the zones a region is split into: a list of
+    #: Extra polygon layers, e.g. the zones a region is split into: a list of
     #: ``{file, name_column, label_column, scenarios}``.  Only the features
     #: named after a bus of the network (``name``, or ``name`` + a space +
-    #: suffix, as in ``Z1 HV``) are drawn; ``scenarios`` (fnmatch patterns,
-    #: optional) restricts an entry to the runs it describes.
+    #: suffix, as in ``Z1 HV``) are used; ``scenarios`` (fnmatch patterns,
+    #: optional) restricts an entry to the runs it describes.  The grid maps
+    #: draw them only with ``grid.draw_overlays: true``.
     overlays: list[dict] = field(default_factory=list)
     #: Locations (``n.buses.location``) the interactive grid maps zoom on and
     #: rank branches for; ``[]`` = every real location.

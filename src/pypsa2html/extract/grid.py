@@ -12,6 +12,13 @@ What a *branch* is here
     link: one corridor, one flow (forward minus reverse), each direction read
     against its own capacity.
 
+Voltage
+    A branch's own nominal voltage when the network carries it in a static
+    column (``maps.grid.voltage_column``, ``v_nom_line`` by default), else the
+    buses': the lower end of a line or link (a 150 kV corridor ending on the
+    380 kV bus of a one-bus zone is a 150 kV corridor), the higher end of a
+    transformer.
+
 Loading
     ``|flow| / usable capacity``, the usable capacity being what the optimiser
     could use: ``s_nom_opt x s_max_pu`` for passive branches (``s_max_pu`` is
@@ -127,11 +134,13 @@ def branch_table(
     near: float = 0.9,
     exclude_link_carriers=(),
     price_cap: float | None = None,
+    voltage_column: str | None = "v_nom_line",
 ) -> tuple[pd.DataFrame, dict[str, np.ndarray]]:
     """One row per transmission branch, plus its loading-duration curve.
 
-    Columns: ``component``, ``kind`` (display type), ``bus0``, ``bus1``,
-    ``x0``, ``y0``, ``x1``, ``y1``, ``v_nom``, ``capacity`` (usable MW, forward
+    Columns: ``component``, ``kind`` (display type), ``carrier``, ``bus0``,
+    ``bus1``, ``x0``, ``y0``, ``x1``, ``y1``, ``v_nom`` (the branch's own
+    voltage, see the module docstring), ``capacity`` (usable MW, forward
     direction), ``capacity_rev`` (reverse, for folded twins), ``nominal``
     (rating before ``s_max_pu``), ``built`` (``*_nom_opt - *_nom``),
     ``mean_loading``, ``hours_limit``, ``hours_near``, ``share_limit``,
@@ -147,6 +156,20 @@ def branch_table(
     buses = n.buses
     rows = []
     curves: dict[str, np.ndarray] = {}
+
+    def voltage(component, static, names, b0, b1) -> np.ndarray:
+        if "v_nom" in buses:
+            v0 = b0.map(buses.v_nom).astype(float).to_numpy()
+            v1 = b1.map(buses.v_nom).astype(float).to_numpy()
+            with np.errstate(invalid="ignore"):
+                pick = np.fmax if component == "Transformer" else np.fmin
+                fallback = pick(v0, v1)
+        else:
+            fallback = np.full(len(names), np.nan)
+        if voltage_column and voltage_column in static.columns:
+            own = pd.to_numeric(static.loc[names, voltage_column], errors="coerce").to_numpy(dtype=float)
+            return np.where(np.isfinite(own) & (own > 0), own, fallback)
+        return fallback
 
     def add(component, kind, static, names, flow0, flow1, cap_fwd, cap_rev, nominal, built):
         if not len(names):
@@ -166,13 +189,17 @@ def branch_table(
         frame = pd.DataFrame(index=names)
         frame["component"] = component
         frame["kind"] = kind
+        frame["carrier"] = (
+            static.loc[names, "carrier"].astype(str).to_numpy()
+            if "carrier" in static.columns else "AC"
+        )
         frame["bus0"] = b0.to_numpy()
         frame["bus1"] = b1.to_numpy()
         frame["x0"] = b0.map(buses.x).astype(float).to_numpy()
         frame["y0"] = b0.map(buses.y).astype(float).to_numpy()
         frame["x1"] = b1.map(buses.x).astype(float).to_numpy()
         frame["y1"] = b1.map(buses.y).astype(float).to_numpy()
-        frame["v_nom"] = b0.map(buses.v_nom).astype(float).to_numpy() if "v_nom" in buses else np.nan
+        frame["v_nom"] = voltage(component, static, names, b0, b1)
         frame["capacity"] = cap_fwd.mean().to_numpy()
         frame["capacity_rev"] = cap_rev.mean().to_numpy()
         frame["nominal"] = nominal.to_numpy()
@@ -272,6 +299,7 @@ def grid_tables(ctx, horizon: int) -> tuple[pd.DataFrame, pd.DataFrame, dict] | 
         near=float(grid_cfg.near),
         exclude_link_carriers=tuple(grid_cfg.exclude_link_carriers or ()),
         price_cap=cap,
+        voltage_column=getattr(grid_cfg, "voltage_column", "v_nom_line"),
     )
     buses = bus_table(n, cap)
     result = (branches, buses, curves)

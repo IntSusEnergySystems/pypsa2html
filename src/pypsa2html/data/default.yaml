@@ -126,6 +126,11 @@ texts:
       (rating times the security margin the optimiser works with).
       <b>Colour</b>: share of the hours at that limit, grey for a branch that
       never reached it. The <b>arrowhead</b> points along the net annual flow.
+      <b>Line style</b>: solid for AC lines of 220 kV and above, dashed below,
+      dotted on a dark outline for DC links; a <b>diamond</b> marks a
+      phase-shifting transformer. Corridors joining the same two points are
+      bent apart. A branch to a neighbouring country stops inside it and is
+      labelled with its bus.
       A <b>ring</b> marks a transformer between two voltage levels of one place.
       Hover a midpoint or a ring for the numbers; drag and scroll to zoom.
   map_grid_prices:
@@ -178,10 +183,10 @@ maps:
   # regions_onshore_base_s_{clusters}.geojson in the scenario's resources
   # directory, then in each parent up to root (PyPSA-Eur shared resources).
   regions_file: null
-  # Extra polygon layers for the interactive grid maps, e.g. the zones a region
-  # is split into. Only features named after a bus of the network (`Z1`, or
-  # `Z1` + " " + suffix as in `Z1 HV`) are drawn.
-  # `scenarios` (fnmatch patterns, optional) limits an entry to some runs.
+  # Extra polygon layers, e.g. the zones a region is split into. Only features
+  # named after a bus of the network (`Z1`, or `Z1` + " " + suffix as in
+  # `Z1 HV`) are used. `scenarios` (fnmatch patterns, optional) limits an entry
+  # to some runs. The grid maps draw them only with `grid.draw_overlays: true`.
   #   overlays:
   #     - {file: data/grid/zones.geojson, name_column: zone, label_column: label,
   #        scenarios: ["*_zones*"]}
@@ -194,6 +199,20 @@ maps:
     congestion_scale_max: 0.25  # top of the colour scale, share of the hours
     exclude_link_carriers: []   # virtual AC-AC links never drawn (hub links, ...)
     top: 15                     # branches in the ranking / duration charts
+    # Static column of n.lines / n.links / n.transformers with a branch's own
+    # nominal voltage (kV); where missing or empty, the buses' (lower end of a
+    # line or link, upper end of a transformer). null = always the buses.
+    voltage_column: v_nom_line
+    hv_threshold_kv: 220        # AC at or above: solid line; below: dashed
+    dc_carriers: [DC]           # link carriers drawn as DC (dotted, dark outline)
+    phase_shifters: []          # branch names marked with a diamond near their focus end
+    draw_overlays: false        # also draw maps.overlays (zone outlines) on the grid maps
+    # Fill of each focus region, {location: colour}; unlisted ones take the
+    # next colour of a light palette. Other regions are neutral light grey.
+    focus_colors: {}
+    # A branch to a bus outside the focus is drawn this far (km) into that
+    # bus's region (or up to the bus if closer); no polygon = a short stub.
+    neighbour_reach_km: 40
 
 scenarios: []
 

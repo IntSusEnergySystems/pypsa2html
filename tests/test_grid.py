@@ -9,6 +9,7 @@ prices are set by hand, so every number below is known exactly.
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -189,10 +190,12 @@ def test_grid_sections_render(zonal):
     assert fig is not None
     names = [t.name for t in fig.data]
     assert "transformer (ring)" in names
-    # The 380 kV and 150 kV corridors between the same zones are fanned out.
+    # The 380 kV and 150 kV corridors between the same zones are bent apart,
+    # both ending on the bus points.
     l12 = next(t for t in fig.data if t.name == "L12")
     l12hv = next(t for t in fig.data if t.name == "L12 HV")
-    assert l12.lat[0] != pytest.approx(l12hv.lat[0])
+    assert l12.lat[0] == pytest.approx(l12hv.lat[0])
+    assert l12.lat[7] != pytest.approx(l12hv.lat[7])
     prices = grid.price_map(ctx, "AA", SimpleNamespace(id="map_grid_prices", title="Prices"))
     assert prices is not None
     marker = [t for t in prices.data if t.name == "AC bus"][0]
@@ -249,3 +252,224 @@ def test_branches_leaving_the_frame_become_labelled_stubs(zonal):
     assert max(dc.lon) < 6.0
     labels = next(t for t in fig.data if t.name == "neighbours")
     assert "→ BB" in list(labels.text)
+
+
+# ---------------------------------------------------------------------------
+# Map geometry and styles (D27)
+# ---------------------------------------------------------------------------
+#
+# Region AA split into three zones: AA_1 and AA_2 with a 380 kV and a 150 kV
+# bus each, AA_3 a one-bus zone (380 kV only) whose 150 kV corridor from AA_1
+# carries its own voltage in ``v_nom_line``.  Three corridors join AA_1 and
+# AA_2 (380 kV, 150 kV and a DC link), one joins AA_2 and AA_3.  Neighbours:
+# BB (a region polygon, close), GG (a region polygon, far away across the
+# sea) and HH (no polygon).
+
+REGIONS = {
+    "AA": (4.0, 50.0, 6.0, 51.0),
+    "BB": (6.0, 50.0, 8.0, 52.0),
+    "GG": (0.0, 51.5, 2.0, 53.0),
+}
+
+
+@pytest.fixture(scope="module")
+def mapnet():
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2040-01-01", periods=2, freq="h"))
+    buses = {
+        "AA_1": (4.5, 50.4, 380, "AA"), "AA_1 HV": (4.5, 50.4, 150, "AA"),
+        "AA_2": (5.5, 50.6, 380, "AA"), "AA_2 HV": (5.5, 50.6, 150, "AA"),
+        "AA_3": (5.0, 50.2, 380, "AA"),
+        "BB": (6.5, 50.7, 380, "BB"),
+        "GG": (1.0, 52.6, 380, "GG"),
+        "HH": (5.0, 46.0, 380, "HH"),
+    }
+    for name, (x, y, v, loc) in buses.items():
+        n.add("Bus", name, x=x, y=y, v_nom=v, carrier="AC", location=loc)
+
+    def line(name, b0, b1, s_nom, **kw):
+        n.add("Line", name, bus0=b0, bus1=b1, s_nom=s_nom, s_nom_opt=s_nom, x=1, r=0.1,
+              carrier="AC", **kw)
+
+    line("L12", "AA_1", "AA_2", 2000)
+    line("L12 HV", "AA_1 HV", "AA_2 HV", 300)
+    line("L13 HV", "AA_1", "AA_3", 250)  # a 150 kV corridor on a 380 kV bus
+    line("L23", "AA_2", "AA_3", 1500)
+    line("L-GG", "AA_1", "GG", 1000)
+    line("L-HH", "AA_3", "HH", 800)
+    n.lines["v_nom_line"] = np.nan
+    n.lines.loc["L13 HV", "v_nom_line"] = 150.0
+    n.add("Link", "DC12", bus0="AA_1", bus1="AA_2", p_nom=400, p_nom_opt=400, p_min_pu=-1,
+          carrier="DC")
+    n.add("Link", "DC-BB", bus0="BB", bus1="AA_2", p_nom=500, p_nom_opt=500, p_min_pu=-1,
+          carrier="DC")
+    n.add("Transformer", "AA_1 EHV-HV", bus0="AA_1", bus1="AA_1 HV", s_nom=300, s_nom_opt=300,
+          x=0.1)
+    n.lines_t.p0 = pd.DataFrame({"L12": [100.0, -50.0]}, index=n.snapshots)
+    n.lines_t.p1 = -n.lines_t.p0
+    return n
+
+
+@pytest.fixture(scope="module")
+def geo_files(tmp_path_factory):
+    gpd = pytest.importorskip("geopandas")
+    from shapely.geometry import box
+
+    root = tmp_path_factory.mktemp("geo")
+    gpd.GeoDataFrame({"name": list(REGIONS)}, geometry=[box(*b) for b in REGIONS.values()],
+                     crs=4326).to_file(root / "regions.geojson", driver="GeoJSON")
+    # The same map with the split region drawn as zones named after their buses.
+    zones = {"AA_1": (4.0, 50.0, 5.0, 51.0), "AA_2": (5.0, 50.0, 6.0, 51.0),
+             "BB": REGIONS["BB"], "GG": REGIONS["GG"]}
+    gpd.GeoDataFrame({"name": list(zones)}, geometry=[box(*b) for b in zones.values()],
+                     crs=4326).to_file(root / "zoned.geojson", driver="GeoJSON")
+    gpd.GeoDataFrame({"zone": ["AA_1", "AA_2"], "label": ["one", "two"]},
+                     geometry=[box(4, 50, 5, 51), box(5, 50, 6, 51)],
+                     crs=4326).to_file(root / "zones.geojson", driver="GeoJSON")
+    return root
+
+
+def _map_ctx(network, root, **maps):
+    maps.setdefault("focus", ["AA"])
+    maps.setdefault("regions_file", "regions.geojson")
+    ctx = _ctx(network, **maps)
+    ctx.config.root = str(root)
+    return ctx
+
+
+def _trace(fig, name):
+    return next(t for t in fig.data if t.name == name)
+
+
+def test_branch_voltage_column_and_fallback(mapnet):
+    table, _ = branch_table(mapnet)
+    assert table.loc["L13 HV", "v_nom"] == pytest.approx(150.0)  # own column
+    assert table.loc["L12", "v_nom"] == pytest.approx(380.0)     # NaN there: the buses
+    assert table.loc["L12 HV", "v_nom"] == pytest.approx(150.0)
+    assert table.loc["AA_1 EHV-HV", "v_nom"] == pytest.approx(380.0)  # transformer: upper side
+    assert table.loc["DC12", "carrier"] == "DC"
+    plain, _ = branch_table(mapnet, voltage_column=None)
+    assert plain.loc["L13 HV", "v_nom"] == pytest.approx(380.0)
+
+
+def test_bent_corridors_end_on_the_bus_points(mapnet, geo_files):
+    from pypsa2html.charts import grid
+
+    fig = grid.congestion_map(_map_ctx(mapnet, geo_files), "AA", SimpleNamespace(id="m", title="M"))
+    xy = {name: (mapnet.buses.at[name, "x"], mapnet.buses.at[name, "y"])
+          for name in ("AA_1", "AA_2", "AA_3")}
+    fan = {name: _trace(fig, name) for name in ("L12", "L12 HV", "DC12")}
+    for trace in fan.values():
+        assert (trace.lon[0], trace.lat[0]) == pytest.approx(xy["AA_1"], abs=1e-12)
+        assert (trace.lon[-1], trace.lat[-1]) == pytest.approx(xy["AA_2"], abs=1e-12)
+    # Three corridors: a symmetric fan, the middle one straight.
+    curved = [t for t in fan.values() if len(t.lon) == grid.BEZIER_POINTS]
+    straight = [t for t in fan.values() if len(t.lon) == 2]
+    assert len(curved) == 2 and len(straight) == 1
+    mid = ((xy["AA_1"][0] + xy["AA_2"][0]) / 2, (xy["AA_1"][1] + xy["AA_2"][1]) / 2)
+    a, b = curved
+    apex = grid.BEZIER_POINTS // 2
+    assert (a.lon[apex] + b.lon[apex]) / 2 == pytest.approx(mid[0])
+    assert (a.lat[apex] + b.lat[apex]) / 2 == pytest.approx(mid[1])
+    assert a.lat[apex] != pytest.approx(b.lat[apex])
+    # A single corridor stays straight.
+    assert len(_trace(fig, "L23").lon) == 2
+    # The arrow (hover point) of a bent corridor sits on its apex.
+    arrows = _trace(fig, "branch (arrow = net flow)")
+    points = set(zip(np.round(arrows.lon, 9), np.round(arrows.lat, 9), strict=True))
+    for trace in curved:
+        assert (round(trace.lon[apex], 9), round(trace.lat[apex], 9)) in points
+
+
+def test_neighbour_branches_reach_into_the_far_region(mapnet, geo_files):
+    from shapely.geometry import LineString, Point, box
+
+    from pypsa2html.charts import grid
+
+    ctx = _map_ctx(mapnet, geo_files, grid={"neighbour_reach_km": 40})
+    fig = grid.congestion_map(ctx, "AA", SimpleNamespace(id="m", title="M"))
+    gg = _trace(fig, "L-GG")
+    end = (gg.lon[-1], gg.lat[-1])
+    poly = box(*REGIONS["GG"])
+    assert poly.contains(Point(end))                    # inside GG's polygon ...
+    assert end != pytest.approx((1.0, 52.6))           # ... short of the far bus
+    # ... by the configured reach, measured from where the line enters it.
+    entry = poly.exterior.intersection(LineString([(4.5, 50.4), (1.0, 52.6)]))
+    kx, ky = grid._km((entry.y + end[1]) / 2)
+    assert math.hypot((end[0] - entry.x) * kx, (end[1] - entry.y) * ky) == pytest.approx(40, rel=0.02)
+    # BB's bus is closer than the reach once inside: the DC link stops at it.
+    dc = _trace(fig, "DC-BB")
+    assert (dc.lon[0], dc.lat[0]) == pytest.approx((6.5, 50.7))
+    # HH has no polygon: the old short stub.
+    hh = _trace(fig, "L-HH")
+    assert hh.lat[-1] > 49.0
+    labels = _trace(fig, "neighbours")
+    assert {"→ GG", "→ BB", "→ HH"} <= set(labels.text)
+    # The map is widened to show the ends.
+    lon0 = fig.layout.geo.lonaxis.range[0]
+    assert lon0 < end[0]
+
+
+def test_line_styles_and_legend(mapnet, geo_files):
+    from pypsa2html.charts import grid
+
+    fig = grid.congestion_map(_map_ctx(mapnet, geo_files), "AA", SimpleNamespace(id="m", title="M"))
+    assert _trace(fig, "L12").line.dash == "solid"
+    assert _trace(fig, "L12 HV").line.dash == "dash"
+    assert _trace(fig, "L13 HV").line.dash == "dash"   # its own 150 kV, on 380 kV buses
+    assert _trace(fig, "DC12").line.dash == "dot"
+    outline = _trace(fig, "DC12 (outline)")
+    assert outline.line.width > _trace(fig, "DC12").line.width
+    legend = {t.name for t in fig.data if t.showlegend}
+    assert {"AC ≥ 220 kV", "AC < 220 kV", "DC link"} <= legend
+    # A higher threshold turns the 380 kV corridors into "lower voltage".
+    ctx = _map_ctx(mapnet, geo_files, grid={"hv_threshold_kv": 400})
+    fig = grid.congestion_map(ctx, "AA", SimpleNamespace(id="m", title="M"))
+    assert _trace(fig, "L12").line.dash == "dash"
+
+
+def test_phase_shifters_are_marked_near_the_focus_end(mapnet, geo_files):
+    from pypsa2html.charts import grid
+
+    plain = grid.congestion_map(_map_ctx(mapnet, geo_files), "AA", SimpleNamespace(id="m", title="M"))
+    assert "phase-shifting transformer" not in {t.name for t in plain.data}
+    ctx = _map_ctx(mapnet, geo_files, grid={"phase_shifters": ["L-GG", "AA_1 EHV-HV"]})
+    fig = grid.congestion_map(ctx, "AA", SimpleNamespace(id="m", title="M"))
+    pst = _trace(fig, "phase-shifting transformer")
+    assert pst.marker.symbol == "diamond" and pst.showlegend
+    assert len(pst.lon) == 2
+    gg = _trace(fig, "L-GG")
+    x, y = pst.lon[0], pst.lat[0]
+    to_focus = math.hypot(x - gg.lon[0], y - gg.lat[0])
+    to_far = math.hypot(x - gg.lon[-1], y - gg.lat[-1])
+    assert to_focus < to_far
+    assert (pst.lon[1], pst.lat[1]) == pytest.approx((4.5, 50.4))  # the ring transformer
+    arrows = _trace(fig, "branch (arrow = net flow)")
+    assert any("phase-shifting transformer" in t for t in arrows.text)
+
+
+def test_focus_regions_filled_and_overlays_off_by_default(mapnet, geo_files):
+    from pypsa2html.charts import grid
+
+    overlays = [{"file": "zones.geojson", "name_column": "zone", "label_column": "label"}]
+    ctx = _map_ctx(mapnet, geo_files, overlays=overlays)
+    fig = grid.congestion_map(ctx, "AA", SimpleNamespace(id="m", title="M"))
+    names = [t.name for t in fig.data]
+    assert "zones" not in names
+    region = _trace(fig, "region AA")
+    assert region.colorscale[0][1] == grid.FOCUS_PALETTE[0]
+    neutral = _trace(fig, "regions")
+    assert set(neutral.locations) == {"BB", "GG"}
+    assert neutral.colorscale[0][1] != region.colorscale[0][1]
+    # Opt in to the overlays, and pick the focus colour.
+    ctx = _map_ctx(mapnet, geo_files, overlays=overlays,
+                   grid={"draw_overlays": True, "focus_colors": {"AA": "#ffeeaa"}})
+    fig = grid.congestion_map(ctx, "AA", SimpleNamespace(id="m", title="M"))
+    assert "zones" in [t.name for t in fig.data]
+    assert _trace(fig, "region AA").colorscale[0][1] == "#ffeeaa"
+    # Zone features named after their buses merge into their region.
+    ctx = _map_ctx(mapnet, geo_files, regions_file="zoned.geojson")
+    fig = grid.congestion_map(ctx, "AA", SimpleNamespace(id="m", title="M"))
+    assert list(_trace(fig, "region AA").locations) == ["AA"]
+    prices = grid.price_map(ctx, "AA", SimpleNamespace(id="p", title="P"))
+    assert prices is not None and "region AA" in [t.name for t in prices.data]
