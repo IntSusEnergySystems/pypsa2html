@@ -181,6 +181,7 @@ maps:                                  # maps page (D26, D27), all optional
     phase_shifters: []                 # branch names marked with a diamond
     draw_overlays: false               # draw the overlays on the grid maps too
     focus_colors: {}                   # {BEWAL: "#cfe2f3"}; default: a light palette
+    focus_shapes: {}                   # {file, name_column, group_column}: exact outlines for the focus fills
     neighbour_reach_km: 40             # lines to a neighbour end this far inside it
 
 capacities:                            # what the capacity charts count (D27)

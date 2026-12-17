@@ -559,7 +559,7 @@ def _polygon_traces(ctx, extent, bus_names, buses: pd.DataFrame | None = None,
     region.  ``maps.overlays`` are drawn above only with
     ``maps.grid.draw_overlays``.
     """
-    from ..geodata import overlay_layers, regions_lonlat
+    from ..geodata import focus_shapes, overlay_layers, regions_lonlat
 
     try:
         from shapely.geometry import box, mapping
@@ -602,6 +602,12 @@ def _polygon_traces(ctx, extent, bus_names, buses: pd.DataFrame | None = None,
             if str(name) == loc or loc not in labels:
                 labels[loc] = str(row.get("label", name)) if str(name) == loc else loc
         colors = focus_colors(focus, getattr(grid_cfg, "focus_colors", None))
+        # Exact outlines for the focus regions (maps.grid.focus_shapes) replace
+        # the regions file's polygons, which may be Voronoi cells.
+        for loc, geom in focus_shapes(ctx).items():
+            if loc in colors:
+                merged[loc] = [geom]
+                labels.setdefault(loc, loc)
         neutral = []
         for loc, geoms in merged.items():
             geoms = [g for g in geoms if g is not None and not g.is_empty]

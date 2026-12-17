@@ -473,3 +473,27 @@ def test_focus_regions_filled_and_overlays_off_by_default(mapnet, geo_files):
     assert list(_trace(fig, "region AA").locations) == ["AA"]
     prices = grid.price_map(ctx, "AA", SimpleNamespace(id="p", title="P"))
     assert prices is not None and "region AA" in [t.name for t in prices.data]
+
+
+def test_focus_shapes_replace_the_regions_file_polygon(mapnet, geo_files):
+    """Voronoi regions can be far off (a small region drawn much larger): the
+    focus fill takes exact outlines, zones dissolved by their region column."""
+    gpd = pytest.importorskip("geopandas")
+    from shapely.geometry import box, shape
+
+    from pypsa2html.charts import grid
+
+    exact = geo_files / "exact.geojson"
+    gpd.GeoDataFrame({"zone": ["z1", "z2"], "region": ["AA", "AA"]},
+                     geometry=[box(4.2, 50.2, 4.8, 50.8), box(4.8, 50.2, 5.4, 50.8)],
+                     crs=4326).to_file(exact, driver="GeoJSON")
+    spec = {"file": "exact.geojson", "name_column": "zone", "group_column": "region"}
+    fig = grid.congestion_map(_map_ctx(mapnet, geo_files, grid={"focus_shapes": spec}),
+                              "AA", SimpleNamespace(id="m", title="M"))
+    region = _trace(fig, "region AA")
+    (feature,) = region.geojson["features"]
+    minx, miny, maxx, maxy = shape(feature["geometry"]).bounds
+    assert (minx, miny) == pytest.approx((4.2, 50.2), abs=0.02)
+    assert (maxx, maxy) == pytest.approx((5.4, 50.8), abs=0.02)
+    # neighbours keep the regions file
+    assert set(_trace(fig, "regions").locations) == {"BB", "GG"}

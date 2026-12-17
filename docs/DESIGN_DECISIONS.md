@@ -1048,6 +1048,10 @@ producers only.
   neutral grey; features of the regions file named after the buses of one
   location (zones) are merged into it. `maps.overlays` stay configured but are
   drawn on the grid maps only with `maps.grid.draw_overlays: true`.
+  `maps.grid.focus_shapes` gives exact outlines for the focus fills when the
+  regions file holds Voronoi cells (pypsa-wal: the `BEBRU` cell is about
+  50 x 55 km against Brussels-Capital's 20 km); features are dissolved by a
+  group column, the neighbours keep the regions file (17 Dec 2026).
 * Voltage: a branch's own voltage from a static column
   (`maps.grid.voltage_column`, default `v_nom_line`), else the buses' — the
   lower end of a line or link, the upper end of a transformer.

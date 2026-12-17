@@ -424,6 +424,14 @@ class GridMapConfig:
     #: bus's region before it stops (at the bus itself if that is closer).
     #: Without a region polygon it falls back to a short stub.
     neighbour_reach_km: float = 40.0
+    #: Exact outlines for the focus regions' fills, when the model's regions
+    #: are not (e.g. Voronoi cells clipped to a country, where a small region
+    #: comes out much larger than it is): ``{file, name_column, group_column}``.
+    #: Features are grouped by ``group_column`` (default ``name_column``) and
+    #: merged; a group named after a focus location replaces that location's
+    #: polygon on the grid maps only.  ``file`` is relative to ``root`` and may
+    #: contain ``{scenario}``.  Empty = the regions file's polygons.
+    focus_shapes: dict = field(default_factory=dict)
 
     def __post_init__(self):
         self.hv_threshold_kv = float(self.hv_threshold_kv)
@@ -435,6 +443,9 @@ class GridMapConfig:
         self.exclude_link_carriers = [str(c) for c in (self.exclude_link_carriers or [])]
         self.focus_colors = {str(k): str(v) for k, v in (self.focus_colors or {}).items()}
         self.voltage_column = str(self.voltage_column) if self.voltage_column else None
+        self.focus_shapes = dict(self.focus_shapes or {})
+        if self.focus_shapes and not self.focus_shapes.get("file"):
+            raise ValueError("maps.grid.focus_shapes needs a `file`")
 
 
 @dataclass

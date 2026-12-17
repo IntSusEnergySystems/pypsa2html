@@ -96,6 +96,46 @@ def regions_lonlat(ctx):
     return gdf
 
 
+def focus_shapes(ctx) -> dict:
+    """``maps.grid.focus_shapes`` as ``{group: geometry}`` in EPSG:4326 ({} if unset).
+
+    Features are grouped by ``group_column`` (default ``name_column``) and
+    merged, e.g. the zones of a split region dissolved into the region.
+    """
+    maps = getattr(ctx.config, "maps", None)
+    spec = dict(getattr(getattr(maps, "grid", None), "focus_shapes", {}) or {})
+    if not spec.get("file"):
+        return {}
+    root = Path(getattr(ctx.config, "root", Path.cwd()))
+    path = (root / str(spec["file"]).format(scenario=ctx.scenario.name)).resolve()
+    key = ("geojson_focus_shapes", str(path), str(spec.get("group_column")), str(spec.get("name_column")))
+    if key in ctx._files:
+        return ctx._files[key]
+    shapes: dict = {}
+    try:
+        gdf = _read(path) if path.is_file() else None
+    except Exception as exc:  # noqa: BLE001 - a bad file must not sink the page
+        logger.warning("could not read maps.grid.focus_shapes %s: %s", path, exc)
+        gdf = None
+    if gdf is None:
+        logger.warning("maps.grid.focus_shapes not found: %s", path)
+    else:
+        if gdf.crs is not None:
+            gdf = gdf.to_crs(4326)
+        col = spec.get("group_column") or spec.get("name_column") or region_name_column(gdf.columns)
+        if col not in gdf.columns:
+            logger.warning("maps.grid.focus_shapes %s has no column %r", path, col)
+        else:
+            from shapely.ops import unary_union
+
+            for name, part in gdf.groupby(gdf[col].astype(str)):
+                geoms = [g for g in part.geometry if g is not None and not g.is_empty]
+                if geoms:
+                    shapes[name] = unary_union(geoms).buffer(0)
+    ctx._files[key] = shapes
+    return shapes
+
+
 def overlay_layers(ctx, bus_names) -> list:
     """The configured overlays, each cut to the features named after a bus.
 

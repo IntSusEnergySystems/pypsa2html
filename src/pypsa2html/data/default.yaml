@@ -239,6 +239,11 @@ maps:
     # A branch to a bus outside the focus is drawn this far (km) into that
     # bus's region (or up to the bus if closer); no polygon = a short stub.
     neighbour_reach_km: 40
+    # Exact outlines for the focus regions' fills when the regions file is not
+    # (Voronoi cells): {file, name_column, group_column}. Features grouped by
+    # group_column and merged replace a focus location's polygon on the grid
+    # maps. {} = the regions file's polygons.
+    focus_shapes: {}
 
 # What the capacity charts count (D27).
 capacities:
