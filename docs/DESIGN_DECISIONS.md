@@ -1084,3 +1084,26 @@ producers only.
 one line per builder; the map changes are local to `charts/grid.py` and
 largely switchable by configuration (`draw_overlays`, `neighbour_reach_km`,
 `hv_threshold_kv`, `voltage_column: null`).
+
+## D28 — The price of a region is that of the buses that supply its consumers
+
+A location may hold several price buses: a region split into zones around a hub,
+two voltage levels, an offshore island. The price statistics gave each of them the
+load of the whole location, so the "load-weighted" price was the plain mean over
+the buses, including those without a consumer. In a zonal run of Belgium this put
+Flanders at 88 instead of 92 EUR/MWh in a year when its island did not exist yet
+(price 0), and made each region weigh by its number of buses in the group average.
+
+Each price bus now weighs by the load it supplies: its own, or that of the bus
+behind its distribution grid (largest link). A load that no price bus feeds still
+counts equally for every bus of its location. Nothing changes where a location
+has one price bus.
+
+| | Pro | Con |
+|---|---|---|
+| **Weight by the load supplied (chosen)** | The price consumers pay; no list of buses to exclude; works for any granularity | A zone without load of its own does not show in the regional figure: read it on the price map |
+| *Plain mean over the buses (before)* | Simple | Depends on how finely the region is cut, and on empty buses |
+| *Exclude buses by name* | Smallest change | Project-specific, and silent when a name changes |
+
+**Reversibility: High**, one function (`extract.prices._bus_load`). Summaries
+written before must be rebuilt (`pypsa2html summarize`) to compare such runs.

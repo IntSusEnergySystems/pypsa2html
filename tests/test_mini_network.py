@@ -140,3 +140,53 @@ def test_global_table_reads_objective_and_duals(mini_network):
     assert global_table(ctx, "objective").loc["objective", "2030"] == 1.5e9
     duals = global_table(ctx, "constraints")
     assert duals.loc["CO2Limit", "2030"] == -120.0
+
+
+def _zoned_network():
+    """Region AA: a hub that feeds all consumers, two zones and an island without any."""
+    pypsa = pytest.importorskip("pypsa")
+
+    n = pypsa.Network(snapshots=pd.date_range("2030-01-01", periods=4, freq="h"))
+    for bus, carrier, loc in [
+        ("AA", "AC", "AA"), ("AA_1", "AC", "AA"), ("AA_2", "AC", "AA"), ("AA island", "AC", "AA"),
+        ("AA low voltage", "low voltage", "AA"), ("BB", "AC", "BB"),
+    ]:
+        n.add("Bus", bus, carrier=carrier, location=loc)
+    n.add("Link", "AA grid", bus0="AA", bus1="AA low voltage", carrier="electricity distribution grid", p_nom=100)
+    n.add("Load", "AA homes", bus="AA low voltage", p_set=[10.0, 20.0, 30.0, 40.0])
+    n.add("Load", "BB homes", bus="BB", p_set=50.0)
+    n.buses_t["marginal_price"] = pd.DataFrame(
+        {"AA": [80.0, 90, 100, 110], "AA_1": 60.0, "AA_2": 70.0, "AA island": 0.0, "AA low voltage": 95.0, "BB": 50.0},
+        index=n.snapshots,
+    )
+    return n
+
+
+def test_a_region_in_zones_has_the_price_of_the_buses_that_supply_it():
+    from pypsa2html.extract.prices import price_stats
+
+    stats = price_stats(_kf_ctx(_zoned_network()), "electricity")
+    aa = stats["AA"]["2030"]
+    assert aa["mean"] == pytest.approx(95.0)            # the hub, not the mean of four buses
+    assert aa["load_weighted_mean"] == pytest.approx((80 * 10 + 90 * 20 + 100 * 30 + 110 * 40) / 100)
+    # Each region weighs by its own load, whatever its number of buses.
+    assert stats["ALL"]["2030"]["load_weighted_mean"] == pytest.approx(
+        ((80 * 10 + 90 * 20 + 100 * 30 + 110 * 40) + 50 * 200) / 300
+    )
+
+
+def test_a_load_that_no_price_bus_feeds_counts_for_its_whole_location():
+    from pypsa2html.extract.prices import price_stats
+
+    n = _zoned_network()
+    n.remove("Link", "AA grid")
+    aa = price_stats(_kf_ctx(n), "electricity")["AA"]["2030"]
+    assert aa["mean"] == pytest.approx((95.0 + 60 + 70 + 0) / 4)
+
+
+def test_the_largest_link_decides_which_bus_supplies_a_load():
+    from pypsa2html.extract.prices import price_stats
+
+    n = _zoned_network()
+    n.add("Link", "AA_1 grid", bus0="AA_1", bus1="AA low voltage", carrier="electricity distribution grid", p_nom=300)
+    assert price_stats(_kf_ctx(n), "electricity")["AA"]["2030"]["mean"] == pytest.approx(60.0)

@@ -78,32 +78,56 @@ def series_stats(
     }
 
 
-def _location_load(n, buses: pd.Index, location: pd.Series) -> pd.DataFrame:
-    """Hourly load (MW) at each location, summed over ``buses``.
+def _bus_load(
+    n, buses: pd.Index, load_buses: pd.Index, location: pd.Series
+) -> pd.DataFrame:
+    """Hourly load (MW) that each price bus of ``buses`` supplies.
 
-    A consumer's price is weighted by what is drawn at its *location*, not on
-    the price bus itself: in PyPSA-Eur the household and tertiary electricity
-    load sits on the ``low voltage`` bus while the price is read on ``AC``.
+    A consumer's price is weighted by what is drawn, and in PyPSA-Eur the
+    household and tertiary electricity load sits on the ``low voltage`` bus
+    while the price is read on ``AC``.  A load counts for
+
+    1. its own bus, when that is a price bus;
+    2. else the price bus whose link feeds its bus (the distribution grid; the
+       largest link when there are several);
+    3. else every price bus of its location, in equal parts.
+
+    A location may hold several price buses (a region split into zones around a
+    hub, two voltage levels, an offshore island): those that supply nobody
+    then weigh nothing in the price of the region.
     """
-    loads = n.loads.index[n.loads.bus.isin(buses)]
+    loads = n.loads.index[n.loads.bus.isin(load_buses)]
+    out = pd.DataFrame(0.0, index=n.snapshots, columns=buses)
     if not len(loads):
-        return pd.DataFrame(index=n.snapshots)
+        return out
     p = n.loads_t.p.reindex(columns=loads)
     if p.isna().all().all():
         p = n.loads_t.p_set.reindex(columns=loads).fillna(n.loads.p_set.reindex(loads))
-    p = p.fillna(0.0)
-    where = n.loads.bus[loads].map(location)
-    return p.T.groupby(where.to_numpy()).sum().T
+    by_bus = p.fillna(0.0).T.groupby(n.loads.bus[loads].to_numpy()).sum().T
+    links = n.links[n.links.bus0.isin(buses) & n.links.bus1.isin(load_buses)]
+    size = links["p_nom_opt"].where(links["p_nom_opt"] > 0, links["p_nom"])
+    feeder = links.loc[size.sort_values().index].groupby("bus1")["bus0"].last()
+    for bus, series in by_bus.items():
+        if bus in out:
+            targets = [bus]
+        elif bus in feeder.index:
+            targets = [feeder[bus]]
+        else:
+            targets = [b for b in buses if location[b] == location.get(bus, "")]
+        for target in targets:
+            out[target] += series / len(targets)
+    return out
 
 
 def price_stats(ctx, kind: str) -> dict[str, pd.DataFrame]:
     """``{node code: table}`` of price statistics on the ``kind`` buses.
 
-    A node with several matching buses (a group) gets the load-weighted
-    average price of each hour, falling back to the plain average in hours
-    without load.  ``load_weighted_mean`` weights each hour by the load drawn
-    at the node's locations on the ``kind`` buses (for electricity: ``AC``
-    and ``low voltage``).  Computed by
+    A node with several matching buses (a group, or a region split into zones)
+    gets the average price of each hour weighted by the load each bus supplies
+    (:func:`_bus_load`), falling back to the plain average in hours without
+    load.  ``load_weighted_mean`` weights each hour by the load drawn at the
+    node on the ``kind`` buses (for electricity: ``AC`` and ``low voltage``).
+    Computed by
     :func:`pypsa2html.metrics.horizon_pass` and cached on the context.
     """
     from ..metrics import horizon_pass
@@ -134,7 +158,7 @@ def price_horizon(ctx, n, horizon: int, kind: str) -> dict[str, pd.Series]:
     prices = mp[buses].apply(sanitize_prices, cap=cap)
     load_buses = n.buses.index[n.buses.carrier.isin(load_carriers)]
     all_location = resolver.bus_nodes(pd.Series(n.buses.index, index=n.buses.index))
-    by_location = _location_load(n, load_buses, all_location)
+    bus_load = _bus_load(n, buses, load_buses, all_location)
     out: dict[str, pd.Series] = {}
     for node in ctx.nodes:
         locations = ctx.locations_for(node.code)
@@ -145,10 +169,7 @@ def price_horizon(ctx, n, horizon: int, kind: str) -> dict[str, pd.Series]:
         if sel.empty:
             continue
         p = prices[sel]
-        load = pd.DataFrame(
-            {b: by_location[location[b]] if location[b] in by_location.columns
-             else pd.Series(0.0, index=n.snapshots) for b in sel}
-        )
+        load = bus_load[sel]
         total_load = load.sum(axis=1)
         if len(sel) == 1:
             hourly = p.iloc[:, 0]

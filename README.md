@@ -472,6 +472,10 @@ it with `after: <id>`. A KPI reads one of these sources:
 | `csv` | `file:` a long table in the results tree, `filters:` on its columns (`{node}` substituted); or `format: pypsa_summary` for `csvs/metrics.csv` and its siblings | — | — |
 | `ratio` | `numerator` / `denominator`: KPI ids or inline metrics | — | % |
 
+`price` of a region with several price buses (zones, voltage levels, an island) weighs
+each bus by the load it supplies, see
+[D28](docs/DESIGN_DECISIONS.md#d28--the-price-of-a-region-is-that-of-the-buses-that-supply-its-consumers).
+
 `balance` exists because the energy graph groups technologies for the Sankey
 (CCGT with and without capture, ground and rooftop PV); a key figure needs the raw
 carrier. `pypsa2html kpis --summary <dir>` lists the row labels a summary carries,
