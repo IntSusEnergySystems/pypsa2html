@@ -34,6 +34,7 @@ from .summary import (
     SUMMARY_JSON,
     SummaryScenarioData,
     SummaryStatus,
+    align_prices,
     check_summary,
     read_meta,
     summary_path,
@@ -322,6 +323,8 @@ class CompareContext:
     sweeps: dict[str, list[tuple[ScenarioConfig, SummaryScenarioData]]] = field(
         default_factory=dict
     )
+    #: Hours taken out of a scenario's prices because another one dropped them.
+    aligned_prices: list[dict] = field(default_factory=list)
     _files: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -514,6 +517,16 @@ def compare_site(
             "first, or run `pypsa2html compare --recompute`"
         )
 
+    aligned = align_prices([s.data for s in usable])
+    for change in aligned:
+        logger.info(
+            "%s, %s %s: %d hour(s) left out of the prices, as in another scenario (%s)",
+            change["scenario"], change["node"], change["year"], len(change["hours"]),
+            ", ".join(change["hours"][:3]),
+        )
+    for points in sweeps.values():
+        align_prices([data for _, data in points])
+
     datas = [s.data for s in usable] or [d for pts in sweeps.values() for _, d in pts]
     ctx = CompareContext(
         config=config,
@@ -525,6 +538,7 @@ def compare_site(
         out_dir=out,
         kpis=list(config.kpis),
         sweeps=sweeps,
+        aligned_prices=aligned,
     )
     if len(usable) == 1:
         logger.warning(

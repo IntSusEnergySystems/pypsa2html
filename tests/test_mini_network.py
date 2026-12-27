@@ -190,3 +190,54 @@ def test_the_largest_link_decides_which_bus_supplies_a_load():
     n = _zoned_network()
     n.add("Link", "AA_1 grid", bus0="AA_1", bus1="AA low voltage", carrier="electricity distribution grid", p_nom=300)
     assert price_stats(_kf_ctx(n), "electricity")["AA"]["2030"]["mean"] == pytest.approx(60.0)
+
+
+def _priced(network, spike):
+    """Prices of 50, one hour at ``spike`` on AA, an empty bus at 1e6."""
+    n = network.copy()
+    prices = pd.DataFrame(0.0, index=n.snapshots, columns=n.buses.index)
+    prices["AA"] = 50.0
+    prices.loc[n.snapshots[5], "AA"] = spike
+    prices["AA gas"] = 1e6
+    n.buses_t["marginal_price"] = prices
+    return n
+
+
+def test_the_extreme_hours_are_recorded_with_what_the_means_need(mini_network):
+    from pypsa2html.extract.prices import price_extremes, price_stats, without_hours
+
+    ctx = _kf_ctx(_priced(mini_network, 9000.0))
+    record = price_extremes(ctx, "electricity")["AA"]["2030"]
+    stats = price_stats(ctx, "electricity")["AA"]["2030"]
+    snapshot = str(mini_network.snapshots[5])
+    assert record["extremes"][0][:3] == [snapshot, 9000.0, 1.0]
+    assert record["hours"] == 24.0
+    assert stats["mean"] == pytest.approx((23 * 50 + 9000) / 24)
+
+    out = without_hours(stats, record, {snapshot})
+    assert out["mean"] == pytest.approx(50.0)
+    assert out["load_weighted_mean"] == pytest.approx(50.0)
+    assert out["hours_above_200"] == 0.0
+    # An hour this run does not list is an ordinary one: nothing changes.
+    pd.testing.assert_series_equal(without_hours(stats, record, {"1999-01-01"}), stats)
+
+
+def test_a_dropped_hour_is_listed_and_an_empty_bus_is_not(mini_network, monkeypatch):
+    from pypsa2html.extract import prices
+
+    record = prices.price_extremes(
+        _kf_ctx(_priced(mini_network, 2e4)), "electricity"
+    )["AA"]["2030"]
+    assert record["extremes"][0][1] is None and record["hours"] == 23.0
+    # A price above the cap all year long is the dual of an empty bus.
+    monkeypatch.setattr(prices, "EXTREME_HOURS", 5)
+    assert "AA" not in prices.price_extremes(_kf_ctx(_priced(mini_network, 1.0)), "gas")
+
+
+def test_a_bus_without_a_valid_price_does_not_weigh_in_its_region():
+    from pypsa2html.extract.prices import _regional
+
+    index = pd.RangeIndex(2)
+    price = pd.DataFrame({"z1": [40.0, float("nan")], "z2": [80.0, 80.0]}, index=index)
+    load = pd.DataFrame({"z1": [300.0, 300.0], "z2": [100.0, 100.0]}, index=index)
+    assert _regional(price, load).tolist() == pytest.approx([50.0, 80.0])

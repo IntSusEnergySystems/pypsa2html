@@ -263,6 +263,16 @@ def warnings(ctx) -> list[str]:
                 + ", ".join(f"<code>{html.escape(k)}</code>" for k in sorted(differing))
                 + "."
             )
+    aligned = getattr(ctx, "aligned_prices", None) or []
+    if aligned:
+        hours = sorted({h for change in aligned for h in change["hours"]})
+        listed = ", ".join(html.escape(h) for h in hours[:3]) + (", ..." if len(hours) > 3 else "")
+        out.append(
+            f"The prices leave out {len(hours)} extreme hour{'s' if len(hours) != 1 else ''} "
+            f"({listed}) in every scenario, because at least one of them has a price above "
+            "<code>features.price_abs_cap</code> in it. The figures can therefore differ "
+            "from those of each scenario's own report."
+        )
     for s in ctx.sources:
         status = s.status.status if s.status else "missing"
         if not s.usable:

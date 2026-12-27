@@ -1107,3 +1107,32 @@ has one price bus.
 
 **Reversibility: High**, one function (`extract.prices._bus_load`). Summaries
 written before must be rebuilt (`pypsa2html summarize`) to compare such runs.
+
+---
+
+## D29 — An extreme hour dropped in one scenario is dropped in all those compared
+
+`features.price_abs_cap` keeps the duals of empty buses out of the price
+statistics. A real shortage hour can also pass it, and then falls on one side of
+the cap in one run and on the other in the next. In a pair of 1 h runs this left
+one hour of about 9 000 EUR/MWh in one mean only, worth 1 EUR/MWh on a difference
+of 3.6.
+
+The summary now lists, per region and year, the 24 hours of largest price with the
+hours and the load the means are divided by (`price_extremes` in `summary.json`).
+The comparison takes every hour that one scenario dropped out of the means and the
+hour counts of the others, exactly and without opening a network, and says so in
+its banner. A price dropped in more than 24 hours is an empty bus and is ignored.
+
+| | Pro | Con |
+|---|---|---|
+| **Same hours in every scenario (chosen)** | Differences are those of the runs; nothing changes in a scenario's own report | The compared price can differ from that report; percentiles are not corrected (one hour of 8 760) |
+| *Raise the cap* | One number | Lets empty buses in, or moves the problem to another value |
+| *Clip at the cap instead of dropping* | No missing hour | Garbage duals then count as the cap, all year |
+
+A group of zones also no longer divides by the load of a zone whose price was
+dropped in that hour.
+
+**Reversibility: High** (`summary.align_prices`, one call in `compare`). Summaries
+written before hold no hours: they are compared as they were. Hours are matched by
+snapshot, so runs on other weather years or time resolutions are not aligned.

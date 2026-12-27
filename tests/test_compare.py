@@ -222,3 +222,52 @@ def test_number_formatting():
     assert fmt(3.0, signed=True) == "+3.00"
     assert fmt(-2.5, 1, signed=True) == "-2.5"
     assert fmt(float("nan")) == "–" and fmt(None) == "–"
+
+
+def _with_extremes(config, name, price, mean):
+    """Give summary ``name`` one listed hour, as ``build_summary`` writes it."""
+    import json
+
+    path = config.summary_dir(name) / "summary.json"
+    meta = json.loads(path.read_text())
+    hour = ["2010-12-21 16:00:00", price, 1.0, 10.0]
+    total = 100.0 if price is not None else 99.0
+    meta["price_extremes"] = {"electricity": {"AA": {"2030": {
+        "hours": total, "load": 10.0 * total, "extremes": [hour]}}}}
+    path.write_text(json.dumps(meta))
+    csv = path.with_name("summary.csv")
+    frame = pd.read_csv(csv)
+    price_row = (frame.node == "AA") & (frame.table == "price.electricity") \
+        & (frame.row == "mean") & (frame.year == 2030)
+    assert price_row.sum() == 1
+    frame.loc[price_row, "value"] = mean
+    load = frame.loc[price_row].assign(row="load_weighted_mean")
+    kpi = frame.loc[price_row].assign(table="kpi", row="elec_price_mean")
+    frame = frame[~((frame.table == "kpi") & (frame.row == "elec_price_mean"))]
+    pd.concat([frame, load, kpi]).to_csv(csv, index=False)
+
+
+def test_an_hour_dropped_in_one_run_is_dropped_in_all(two_summaries, no_networks):
+    """50 EUR/MWh in both runs but for one hour: 9 000 in one, dropped in the other."""
+    config, tmp_path = two_summaries
+    _with_extremes(config, "a", None, 50.0)
+    _with_extremes(config, "b", 9000.0, (99 * 50 + 9000) / 100)
+    out = tmp_path / "cmp"
+    compare_site(config, out_dir=out)
+    table = pd.read_csv(out / "comparison.csv").query(
+        "node == 'AA' and kpi == 'elec_price_mean' and year == 2030").set_index("scenario")
+    assert table.value["a"] == pytest.approx(50.0)
+    assert table.value["b"] == pytest.approx(50.0)
+    page = (out / "scenarios_compare.html").read_text()
+    assert "2010-12-21 16:00:00" in page and "price_abs_cap" in page
+
+
+def test_hours_dropped_nowhere_change_nothing(two_summaries, no_networks):
+    config, tmp_path = two_summaries
+    _with_extremes(config, "a", 8000.0, 129.5)
+    _with_extremes(config, "b", 9000.0, 139.5)
+    out = tmp_path / "cmp"
+    compare_site(config, out_dir=out)
+    table = pd.read_csv(out / "comparison.csv").query(
+        "node == 'AA' and kpi == 'elec_price_mean' and year == 2030").set_index("scenario")
+    assert table.value.to_dict() == pytest.approx({"a": 129.5, "b": 139.5})

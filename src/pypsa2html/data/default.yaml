@@ -196,7 +196,8 @@ features:
   # fuel potentials and vents dominate the GW axis).
   capacity_filter: bus_carrier
   # |€/MWh| above which a bus price is treated as an empty-bus dual (SEPIA B3).
-  # Prices are not plotted yet; extract.tables.sanitize_prices is the guard.
+  # An hour dropped in one scenario is left out of every scenario of a
+  # comparison (D29).
   price_abs_cap: 10000.0
   # Primary-energy independence: "uranium" (default) counts the fuel as an
   # import (not mined here, thermal losses included); "electricity" books the

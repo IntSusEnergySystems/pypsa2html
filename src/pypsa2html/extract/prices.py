@@ -32,6 +32,10 @@ PRICE_ROWS = (
 )
 
 
+#: Hours of largest |price| recorded per node and horizon (:func:`price_extremes`).
+EXTREME_HOURS = 24
+
+
 def _weighted_quantile(values: np.ndarray, weights: np.ndarray, q: float) -> float:
     mask = ~np.isnan(values)
     values, weights = values[mask], weights[mask]
@@ -160,6 +164,7 @@ def price_horizon(ctx, n, horizon: int, kind: str) -> dict[str, pd.Series]:
     all_location = resolver.bus_nodes(pd.Series(n.buses.index, index=n.buses.index))
     bus_load = _bus_load(n, buses, load_buses, all_location)
     out: dict[str, pd.Series] = {}
+    extremes = ctx._files.setdefault(("price_extremes", kind), {})
     for node in ctx.nodes:
         locations = ctx.locations_for(node.code)
         if locations is None:
@@ -168,16 +173,55 @@ def price_horizon(ctx, n, horizon: int, kind: str) -> dict[str, pd.Series]:
             sel = buses[location.isin(locations).to_numpy()]
         if sel.empty:
             continue
-        p = prices[sel]
         load = bus_load[sel]
         total_load = load.sum(axis=1)
-        if len(sel) == 1:
-            hourly = p.iloc[:, 0]
-        else:
-            weighted = (p * load).sum(axis=1, min_count=1) / total_load.replace(0, np.nan)
-            hourly = weighted.fillna(p.mean(axis=1))
+        hourly = _regional(prices[sel], load)
         out[node.code] = pd.Series(series_stats(hourly, weights, total_load), dtype=float)
+        record = _extremes(_regional(mp[sel], load), hourly, weights, total_load)
+        if record is not None:
+            extremes.setdefault(node.code, {})[str(horizon)] = record
     return out
+
+
+def _regional(prices: pd.DataFrame, load: pd.DataFrame) -> pd.Series:
+    """One hourly price for several buses, weighted by the load each supplies.
+
+    A bus without a valid price in an hour counts neither in the sum nor in the
+    weights of that hour.
+    """
+    if prices.shape[1] == 1:
+        return prices.iloc[:, 0]
+    valid_load = load.where(prices.notna(), 0.0).sum(axis=1)
+    weighted = (prices * load).sum(axis=1, min_count=1) / valid_load.replace(0, np.nan)
+    return weighted.fillna(prices.mean(axis=1))
+
+
+def _extremes(
+    raw: pd.Series, kept: pd.Series, weights: pd.Series, load: pd.Series
+) -> dict | None:
+    """What a comparison needs to leave an hour out of the means afterwards.
+
+    ``hours`` and ``load`` are the denominators of ``mean`` and
+    ``load_weighted_mean``; ``extremes`` holds, for the :data:`EXTREME_HOURS`
+    hours of largest |price|, ``[snapshot, price, hours, load x hours]``, with
+    ``None`` as the price of an hour the cap dropped.  A price dropped in more
+    hours than that is the dual of an empty bus, not a shortage: no record.
+    """
+    w = weights.reindex(kept.index).fillna(1.0).astype(float)
+    energy = load.reindex(kept.index).fillna(0.0).clip(lower=0).astype(float) * w
+    valid = kept.notna()
+    if int((~valid).sum()) > EXTREME_HOURS:
+        return None
+    size = pd.to_numeric(raw, errors="coerce").abs().where(valid, np.inf)
+    top = size.sort_values(ascending=False, kind="stable").index[:EXTREME_HOURS]
+    return {
+        "hours": float(w[valid].sum()),
+        "load": float(energy[valid].sum()),
+        "extremes": [
+            [str(t), float(kept[t]) if valid[t] else None, float(w[t]), float(energy[t])]
+            for t in top
+        ],
+    }
 
 
 def finalize_prices(by_year: dict[str, dict[str, pd.Series]]) -> dict[str, pd.DataFrame]:
@@ -187,3 +231,42 @@ def finalize_prices(by_year: dict[str, dict[str, pd.Series]]) -> dict[str, pd.Da
         for code, series in per_node.items():
             nodes.setdefault(code, {})[year] = series
     return {code: pd.DataFrame(cols).reindex(list(PRICE_ROWS)) for code, cols in nodes.items()}
+
+
+def price_extremes(ctx, kind: str) -> dict[str, dict[str, dict]]:
+    """``{node code: {year: record}}`` of the hours of largest |price|.
+
+    Filled with :func:`price_stats`; see :func:`_extremes` for the record.  It
+    lets a comparison of several runs leave the same hours out of all of them.
+    """
+    price_stats(ctx, kind)
+    return ctx._files.get(("price_extremes", kind), {})
+
+
+def without_hours(stats: pd.Series, record: dict, hours: set[str]) -> pd.Series:
+    """The statistics of :func:`series_stats` with ``hours`` left out.
+
+    Exact for the two means and the ``hours_*`` counts.  The percentiles are
+    kept: a few hours of a year do not move them.  Hours that ``record`` does
+    not list are ordinary in this run and stay in.
+    """
+    out = stats.copy()
+    total, energy = float(record["hours"]), float(record["load"])
+    mean_sum = out.get("mean", np.nan) * total
+    load_sum = out.get("load_weighted_mean", np.nan) * energy
+    for snapshot, price, weight, load in record["extremes"]:
+        if price is None or snapshot not in hours:
+            continue
+        mean_sum -= price * weight
+        load_sum -= price * load
+        total -= weight
+        energy -= load
+        for row, hit in (("hours_above_100", price > 100), ("hours_above_200", price > 200),
+                         ("hours_below_1", price < 1)):
+            if hit and row in out:
+                out[row] -= weight
+    if "mean" in out:
+        out["mean"] = mean_sum / total if total > 0 else np.nan
+    if "load_weighted_mean" in out:
+        out["load_weighted_mean"] = load_sum / energy if energy > 0 else out.get("mean", np.nan)
+    return out

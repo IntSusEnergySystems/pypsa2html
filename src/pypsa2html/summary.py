@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .extract.prices import without_hours
 from .metrics import (
     KPI,
     SYSTEM,
@@ -363,6 +364,14 @@ def collect(ctx, kpis: list[KPI], *, data=None) -> tuple[pd.DataFrame, dict]:
     return frame, {"tables": inventory, "errors": errors}
 
 
+def _price_extremes(ctx) -> dict[str, dict]:
+    """``{kind: {node: {year: record}}}`` of the prices read for this summary."""
+    return {
+        key[1]: value for key, value in getattr(ctx, "_files", {}).items()
+        if isinstance(key, tuple) and len(key) == 2 and key[0] == "price_extremes" and value
+    }
+
+
 def build_summary(ctx, kpis: list[KPI] | None = None, *, data=None) -> tuple[dict, pd.DataFrame]:
     """``(meta, frame)`` of the summary of ``ctx``, without writing anything."""
     from . import __version__
@@ -396,6 +405,7 @@ def build_summary(ctx, kpis: list[KPI] | None = None, *, data=None) -> tuple[dic
         "inputs": _inputs(ctx),
         "settings": settings_from_config(ctx.config),
         "kpis": kpi_records(kpis),
+        "price_extremes": _price_extremes(ctx),
         "tables": extra["tables"],
         "errors": extra["errors"],
         "rows": int(len(frame)),
@@ -414,7 +424,11 @@ def write_summary(ctx, out_dir: str | Path, kpis: list[KPI] | None = None, *, da
     csv_path = out_dir / SUMMARY_CSV
     frame.to_csv(csv_path, index=False, float_format="%.10g")
     json_path = out_dir / SUMMARY_JSON
-    json_path.write_text(json.dumps(meta, indent=1, default=str), encoding="utf-8")
+    extremes = json.dumps(meta["price_extremes"], separators=(",", ":"))
+    text = json.dumps({**meta, "price_extremes": None}, indent=1, default=str)
+    # On one line: one number per line would make most of the file.
+    text = text.replace('"price_extremes": null', f'"price_extremes": {extremes}', 1)
+    json_path.write_text(text, encoding="utf-8")
     errors = meta.get("errors") or []
     logger.info(
         "wrote %s (%d rows, %.0f kB)%s",
@@ -466,6 +480,8 @@ class SummaryScenarioData:
         self.results_dir = Path(results_dir) if results_dir else None
         self._frame = frame
         self._tables: dict[tuple[str, str], pd.DataFrame | None] = {}
+        #: Nodes whose price table was changed by :func:`align_prices`.
+        self._aligned: set[str] = set()
         self._files: dict = {}
         inventory = meta.get("tables", {}) or {}
         self._inventory = {str(n): set(keys) for n, keys in inventory.items()}
@@ -563,6 +579,8 @@ class SummaryScenarioData:
         digest = self._kpi_digest.get(kpi.id)
         if digest is None or digest != kpi.digest:
             return None
+        if str(node) in self._aligned:
+            return None  # read from the tables, which no longer are those of the build
         sub = self._groups.get(str(node))
         if sub is None:
             return None
@@ -571,6 +589,44 @@ class SummaryScenarioData:
             return pd.Series(np.nan, index=self.year_columns, dtype=float)
         series = sub.set_index("year")["value"].astype(float)
         return series.reindex(self.year_columns)
+
+
+def align_prices(scenarios: list[SummaryScenarioData]) -> list[dict]:
+    """Leave the same hours out of the price statistics of every scenario.
+
+    ``features.price_abs_cap`` drops an hour from the run where its price passes
+    the cap.  A shortage hour just above it in one run and just below in the
+    other then counts on one side only, and one such hour is worth about
+    1 EUR/MWh on an annual mean.  Every hour dropped in a scenario is taken out
+    of the others here, for the same node, year and snapshot.
+
+    Returns one ``{scenario, table, node, year, hours}`` per change made.
+    Scenarios whose summary holds no hours (written by an older version) are
+    left as they are.
+    """
+    changes: list[dict] = []
+    records = [d.meta.get("price_extremes") or {} for d in scenarios]
+    for kind in sorted({k for r in records for k in r}):
+        key = f"price.{kind}"
+        cells = {(node, year) for r in records
+                 for node, years in r.get(kind, {}).items() for year in years}
+        for node, year in sorted(cells):
+            here = [r.get(kind, {}).get(node, {}).get(year) for r in records]
+            dropped = {h[0] for rec in here if rec for h in rec["extremes"] if h[1] is None}
+            if not dropped:
+                continue
+            for data, rec in zip(scenarios, here, strict=True):
+                hours = sorted(h[0] for h in rec["extremes"]
+                               if h[1] is not None and h[0] in dropped) if rec else []
+                table = data.table(node, key) if hours else None
+                if table is None or year not in table.columns:
+                    continue
+                table[year] = without_hours(table[year], rec, set(hours))
+                data._tables[(node, key)] = table
+                data._aligned.add(node)
+                changes.append({"scenario": data.label, "table": key, "node": node,
+                                "year": year, "hours": hours})
+    return changes
 
 
 # ---------------------------------------------------------------------------
